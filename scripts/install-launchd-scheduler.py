@@ -13,7 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = "com.giselle.option-chain-screener.scheduler"
 PLIST_PATH = Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
-LOG_DIR = ROOT / "data/logs"
+# launchd (xpcproxy) is denied by macOS TCC from opening files under ~/Documents,
+# which makes the job exit 78 before the script starts; keep its logs outside.
+LOG_DIR = Path.home() / "Library/Logs/option-chain-screener"
 
 
 def parse_args() -> argparse.Namespace:

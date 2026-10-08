@@ -214,7 +214,7 @@ Stop and remove it:
 npm run scheduler:uninstall
 ```
 
-Logs are written to `data/logs/`, and run state is stored under `data/scheduler/`.
+Logs are written to `~/Library/Logs/option-chain-screener/` (outside `~/Documents`, which macOS TCC blocks launchd from opening), and run state is stored under `data/scheduler/`.
 
 ### Signal tracking
 
