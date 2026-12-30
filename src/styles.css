@@ -1614,3 +1614,12 @@ select,input[type=number] {border:1px solid #c2cfda;border-radius:6px;padding:9p
 button:disabled {opacity:.4;cursor:not-allowed;}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible {outline:3px solid #4f96cb;outline-offset:3px;}
 @media(max-width:1050px){.metricGrid{grid-template-columns:repeat(2,minmax(0,1fr));}.portfolioPanels{grid-template-columns:1fr;}}
 @media(max-width:650px){.metricGrid{grid-template-columns:1fr;}.subnav{padding:12px 16px 0;}.topbar{padding:20px 16px;}.titleSecondary{display:block;margin:8px 0 0;}.riskInputs{grid-template-columns:1fr;}.filterBar label{width:100%;}.monthRow{gap:8px;}.monthRow>strong{min-width:90px;font-size:13px;}.fileButton{margin-top:12px;}.sectionHead{flex-wrap:wrap;}}
+.coveredCalls td,.coveredCalls thead th {white-space:nowrap;font-variant-numeric:tabular-nums;}
+.coveredCalls tbody th {top:auto;text-transform:none;}
+.coveredCalls thead th:first-child {left:0;z-index:2;}
+.coveredCalls tbody th[scope="row"] {left:0;background:#fff;color:#202225;font-size:14px;}
+.coveredCalls .callExpiry th {background:#edf3f8;color:#26445d;}.coveredCalls .callExpiry span {position:sticky;left:12px;}
+.callFilters fieldset {display:flex;gap:8px;margin:0;padding:0;border:0;}.callFilters fieldset:disabled {opacity:.5;}.callFilters legend {padding:0 0 7px;font-size:14px;color:#50647a;}
+.callFilters input {width:92px;padding:9px 10px;border:1px solid #ccd7e2;border-radius:8px;background:#fff;font-size:16px;}
+.callFilters button.active {background:#183c59;color:#fff;border-color:#183c59;}
+@media(max-width:650px){.coveredCalls td,.coveredCalls th {padding:11px 9px;}.coveredCalls thead th {font-size:11px;}}
