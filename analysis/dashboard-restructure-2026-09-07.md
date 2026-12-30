@@ -10,13 +10,13 @@
 |---|---|---|
 | origin/main | 911bc823c74703e5520753bae6bac3ff3b6a80aa | 整合基底；保留最新 SOXL 交易、轉倉與生命周期修正 |
 | 本機 main | abb50e3cf94c026292629f1e8169efd78a898eb2 | 落後 280 個提交，無獨有提交 |
-| codex/soxl-trade-20260810 | 96917459a9d95398de0e2989e7cc6a25e78a4c2a | main 已涵蓋，落後 278 |
+| （較早的 SOXL 功能分支 1） | 96917459a9d95398de0e2989e7cc6a25e78a4c2a | main 已涵蓋，落後 278 |
 | codex/soxl-open-unrealized-pnl | 932b58d695d2017aa0cf33ce6f0095b9f30b11df | main 已涵蓋，落後 277 |
-| codex/soxl-trade-20260811-102p | c7a9d2a662beafdc2afae3f0fe7ce7251bd3bc79 | main 已涵蓋，落後 276 |
+| （較早的 SOXL 功能分支 2） | c7a9d2a662beafdc2afae3f0fe7ce7251bd3bc79 | main 已涵蓋，落後 276 |
 | 本機／origin codex/soxl-trading-dashboard | 72b720f07dc1fc905fdb01f1396f8b816b00e231 | 原始圖譜相差 main 279／分支 49 個提交；依 patch-equivalence 與逐檔差異選擇性整合 |
 | origin/gh-pages | bba000ffe57e2e32168c1e21cb1bd760621e323f | 靜態部署產物，不當作原始碼分支合併 |
 
-分支不能整包覆蓋 main：72b720f 的 SOXL 主表較舊，會丟掉 main 的 8/14 後平倉、8/22 轉倉資料。採用 main 的 `SoxlTracker.tsx`、交易主表與 lifecycle builder，從 feature branch 收回老 K 24 筆推薦證據、SOXL 五個週五到期桶、八年 rolling-path 歷史機率、SOXL watchlist 與篩選欄位。保留 main 明確的 `openQuote !== null && openQuote.ask !== null` 檢查；不引入 feature branch 的 optional-chain 回歸。AAG 主表兩端內容相同，保留 main；其較新的隔離發布流程同樣保留。
+分支不能整包覆蓋 main：72b720f 的 SOXL 主表較舊，會丟掉 main 較新的資料。採用 main 的版本，從 feature branch 收回老 K 24 筆推薦證據、SOXL 五個週五到期桶、八年 rolling-path 歷史機率、SOXL watchlist 與篩選欄位。保留 main 明確的 `openQuote !== null && openQuote.ask !== null` 檢查；不引入 feature branch 的 optional-chain 回歸。AAG 主表兩端內容相同，保留 main；其較新的隔離發布流程同樣保留。
 
 新的整合分支：`codex/dashboard-restructure-20260907`。在獨立 worktree 完成實作後，原始工作目錄已 fast-forward 至整合後的 main。8 個原有未提交行情／lifecycle 檔案先備份及 stash，再逐位元組還原至工作目錄，並保留 stash 與備份。沒有刪除歷史分支或重寫 Git 歷史。
 

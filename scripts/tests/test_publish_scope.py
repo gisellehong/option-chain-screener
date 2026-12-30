@@ -70,7 +70,7 @@ class PublishScopeTests(unittest.TestCase):
     def test_publisher_never_copies_local_option_files(self):
         source = (SCRIPTS / 'run-scheduled-snapshot.py').read_text()
         body = source[source.index('def publish_generated_data'):source.index('def write_outputs')]
-        for name in ('src/data/generated/realOptions', 'src/data/generated/tracking', 'laokComparison', 'SOXL_LIFECYCLE'):
+        for name in ('src/data/generated/realOptions', 'src/data/generated/tracking', 'laokComparison', 'soxl-trades', 'data/private'):
             self.assertNotIn(name, body)
 
 

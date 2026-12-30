@@ -42,14 +42,15 @@ export function normalizeSheet(source,brokerTrades=[]){
   if(duplicates.has(key))flags.push('相同交易欄位重複；需核對，未自動刪除');duplicates.add(key);
   const longStrike=finite(r[7]);
   const cashRequired=strategy==='CSP'?strike*100*contracts:strategy==='BPS'&&longStrike!==null?Math.max(0,(strike-longStrike-entryPremium)*100*contracts):null;
-  trades.push({id:`sheet-447250455-${i+1}`,sourceRow:i+1,account:owner,ticker,strategy,entryDate,expiration,sourceContractLabel:text(r[4]),strike,longStrike,contracts,multiplier:100,entryPremium,grossPremium:entryPremium*100*contracts,cashRequired,entryDte:dte,sourceDte:finite(r[14]),entryDelta:finite(r[32]),closeDate,closePrice,closedProfit,brokerProfit:brokerPnl,brokerTradeId:broker?.id??null,reconciliation,rollGroupId:broker?.rollGroupId??null,notes:text(r[34]),flags});
+  trades.push({id:`sheet-${i+1}`,sourceRow:i+1,account:owner,ticker,strategy,entryDate,expiration,sourceContractLabel:text(r[4]),strike,longStrike,contracts,multiplier:100,entryPremium,grossPremium:entryPremium*100*contracts,cashRequired,entryDte:dte,sourceDte:finite(r[14]),entryDelta:finite(r[32]),closeDate,closePrice,closedProfit,brokerProfit:brokerPnl,brokerTradeId:broker?.id??null,reconciliation,rollGroupId:broker?.rollGroupId??null,notes:text(r[34]),flags});
  }
  return {schemaVersion:1,importedAt:source.fetchedAt,sourceUrl:source.spreadsheetUrl,sourceLabel:'Google Sheet · 已核對欄位快照',excluded,trades};
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  const input=process.argv[2];if(!input)throw new Error('Usage: node scripts/import-option-ledger.mjs <connector-export.json>');
  const source=JSON.parse(fs.readFileSync(input,'utf8'));
- const broker=JSON.parse(fs.readFileSync(path.join(root,'data/soxl-trades/trades.json'),'utf8'));
+ const brokerFile=path.join(root,'data/private/soxl-trades/trades.json');
+ const broker=fs.existsSync(brokerFile)?JSON.parse(fs.readFileSync(brokerFile,'utf8')):{trades:[]};
  const ledger=normalizeSheet(source,broker.trades);
  const output=path.join(root,'data/private/ledger.local.json');fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(ledger,null,2)+'\n');
  console.log(JSON.stringify({output,stockOptionRows:ledger.trades.length,excluded:ledger.excluded,flags:ledger.trades.filter(t=>t.flags.length).length}));

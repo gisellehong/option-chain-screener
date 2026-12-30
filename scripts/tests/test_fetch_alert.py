@@ -126,7 +126,6 @@ class WiringTests(unittest.TestCase):
                 patch.object(snapshot, 'update_tracking', return_value={}), patch.object(snapshot, 'build_report', return_value='r'), \
                 patch.object(snapshot, 'write_outputs', return_value={'reportPath': 'r'}), \
                 patch.object(snapshot, 'run_youtuber_lifecycle', return_value=ok), \
-                patch.object(snapshot, 'run_soxl_lifecycle', return_value=ok), \
                 patch.object(snapshot, 'send_telegram', return_value={'sent': True, 'error': None}) as send, \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             return snapshot.main(), send

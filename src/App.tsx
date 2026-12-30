@@ -26,7 +26,6 @@ import youtuberTradesRaw from "../data/youtuber-trades/trades.json";
 import youtuberLifecycleRaw from "../data/youtuber-trades/lifecycle.json";
 import { DEFAULT_SCREENER_ID, screenerConfigs } from "./data/screenerConfigs";
 import { watchlistMetadata } from "./data/watchlistMetadata";
-import { getSoxlTrackerSummary, SoxlTracker } from "./features/SoxlTracker";
 import { compactNumber, formatCurrency, formatNumber, formatPercent } from "./lib/format";
 import { scoreCandidates } from "./lib/scoring";
 import type {
@@ -67,7 +66,6 @@ const watchlistNews = watchlistNewsRaw as {
   errors: Record<string, string>;
 };
 type DashboardView = "screener" | "external" | "pnl";
-type TradeTrackerSource = "aag" | "soxl";
 
 type TradeValidationStatus = "supported" | "plausible" | "questionable" | "unsupported" | "screenshot_only";
 
@@ -1034,129 +1032,6 @@ function YouTuberTracker({
   );
 }
 
-interface TradeTrackerSummary {
-  openCount: number;
-  closedCount: number;
-  openPnl: number | null;
-  openCollateral: number;
-  realizedResult: number;
-  updatedAt: string | null;
-}
-
-function getAagTrackerSummary(
-  tradesData: YouTuberTradesData,
-  generatedAt: string | null,
-): TradeTrackerSummary {
-  const lifecycleByTrade = new Map(youtuberLifecycle.trades.map((lifecycle) => [lifecycle.tradeId, lifecycle]));
-  const openTrades = tradesData.trades.filter((trade) => lifecycleByTrade.get(trade.id)?.expiry === null);
-  const openPnlValues = openTrades
-    .map((trade) => openPnl(trade, findCurrentContract(trade)))
-    .filter((value): value is number => value !== null);
-
-  return {
-    openCount: openTrades.length,
-    closedCount: tradesData.trades.length - openTrades.length,
-    openPnl: openPnlValues.length > 0 ? openPnlValues.reduce((sum, value) => sum + value, 0) : null,
-    openCollateral: openTrades.reduce((sum, trade) => (
-      trade.action === "sell" && trade.optionType === "put" && trade.quantity !== null
-        ? sum + trade.strike * trade.quantity * 100
-        : sum
-    ), 0),
-    realizedResult: tradesData.trades.reduce((sum, trade) => (
-      sum + (lifecycleByTrade.get(trade.id)?.expiry?.premiumCollected ?? 0)
-    ), 0),
-    updatedAt: generatedAt ?? youtuberLifecycle.generatedAt,
-  };
-}
-
-function UnifiedTradeTracker({
-  tradesData,
-  generatedAt,
-}: {
-  tradesData: YouTuberTradesData;
-  generatedAt: string | null;
-}) {
-  const [source, setSource] = useState<TradeTrackerSource>("aag");
-  const aagSummary = useMemo(() => getAagTrackerSummary(tradesData, generatedAt), [generatedAt, tradesData]);
-  const soxlSummary = useMemo(() => getSoxlTrackerSummary(), []);
-  const summary = source === "aag" ? aagSummary : soxlSummary;
-  const sourceLabel = source === "aag" ? "AAG" : "SOXL";
-  const resultLabel = source === "aag" ? "Premium Collected" : "Recorded P&L";
-
-  return (
-    <section className="wideWorkspace trackerHub">
-      <section className="sectionHead trackerHubHeader">
-        <div>
-          <div className="titleLine">
-            <ClipboardList size={19} />
-            <h2>Trade Tracker</h2>
-          </div>
-          <p>AAG 與 SOXL 交易集中於同一個 Dashboard，使用一致的部位、損益與資金曝險摘要。</p>
-        </div>
-        <div className="trackerSourceTabs" role="tablist" aria-label="Trade tracker source">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={source === "aag"}
-            className={source === "aag" ? "active" : ""}
-            onClick={() => setSource("aag")}
-          >
-            <ClipboardList size={16} />
-            <span>AAG</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={source === "soxl"}
-            className={source === "soxl" ? "active" : ""}
-            onClick={() => setSource("soxl")}
-          >
-            <TrendingUp size={16} />
-            <span>SOXL</span>
-          </button>
-        </div>
-      </section>
-
-      <section className="overview trackerOverview" aria-label={`${sourceLabel} tracker summary`}>
-        <SummaryMetric
-          label="Open Positions"
-          value={String(summary.openCount)}
-          subValue={`${summary.closedCount} closed trades`}
-        />
-        <SummaryMetric
-          label="Open P&L"
-          value={summary.openPnl === null ? "N/A" : formatCurrency(summary.openPnl, 0)}
-          subValue="Latest available position marks"
-        />
-        <SummaryMetric
-          label="Open Collateral"
-          value={formatCurrency(summary.openCollateral, 0)}
-          subValue={source === "aag" ? "Open cash-secured puts" : "Recorded open collateral"}
-        />
-        <SummaryMetric
-          label={resultLabel}
-          value={formatCurrency(summary.realizedResult, 0)}
-          subValue={`Closed trades · Updated ${formatShortDate(summary.updatedAt)}`}
-        />
-      </section>
-
-      <div className="trackerSourceContext">
-        <div>
-          <span>Active tracker</span>
-          <strong>{sourceLabel}</strong>
-        </div>
-        <small>{source === "aag" ? "Rich's AAG positions" : "G / L SOXL strategy records"}</small>
-      </div>
-
-      <div role="tabpanel" aria-label={`${sourceLabel} tracker`}>
-        {source === "aag"
-          ? <YouTuberTracker tradesData={tradesData} generatedAt={generatedAt} embedded />
-          : <SoxlTracker embedded />}
-      </div>
-    </section>
-  );
-}
-
 interface WatchlistRow {
   ticker: string;
   companyName: string;
@@ -1807,7 +1682,7 @@ function DashboardApp() {
       {activeView === "screener" && <div className="subnav" aria-label="Screener sections">{[["candidates","履約價候選 Candidates"],["calls","SOXL 賣 Call Covered call"],["watchlist","觀察清單 Watchlist"],["research","策略驗證 Research"]].map(([id,label])=><button key={id} className={screenerPage===id?"active":""} onClick={()=>setScreenerPage(id)}>{label}</button>)}</div>}
       {activeView === "external" && <div className="subnav" aria-label="External sources">{[["laok","老 K · 每日比對"],["aag","AAG · Rich"]].map(([id,label])=><button key={id} className={externalSource===id?"active":""} onClick={()=>setExternalSource(id)}>{label}</button>)}</div>}
       {activeView === "external" && (externalSource === "laok" ? <LaoKTracker /> : <><p className="notice externalNotice">AAG 第三方紀錄 · 來源更新 {youtuberTrades.updatedAt.slice(0,10)}。來源揭露可能不完整；權利金與推定到期結果不視為自有實現損益。</p><YouTuberTracker tradesData={youtuberTrades} generatedAt={realOptionsMeta.generatedAt} /></>)}
-      {activeView === "pnl" && <Portfolio quotes={realOptions} quoteAt={realOptionsMeta.generatedAt} legacy={<SoxlTracker embedded />} />}
+      {activeView === "pnl" && <Portfolio quotes={realOptions} quoteAt={realOptionsMeta.generatedAt} />}
       {activeView === "screener" && screenerPage === "watchlist" && <Watchlist dataSet={dataSet} generatedAt={realOptionsMeta.generatedAt} />}
       {activeView === "screener" && screenerPage === "calls" && <CoveredCalls options={realOptions} quoteAt={realOptionsMeta.generatedAt} />}
       {activeView === "screener" && screenerPage === "research" && <Research tracking={tracking} />}
