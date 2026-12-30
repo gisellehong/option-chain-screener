@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {configs, scoreCandidates} from './score-options.mjs';
+import {readData, readDataSync, writeDataSync, sourceDigest, legacyName, resolveDataPath} from './opend-storage.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const CONFIG = configs.find(c => c.id === 'soxl_conservative_csp');
@@ -10,7 +11,7 @@ const SCORING = fs.readFileSync(path.join(ROOT, 'src/lib/scoring.ts'), 'utf8');
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const HASH = sha(JSON.stringify(CONFIG) + SCORING);
 const NY = new Intl.DateTimeFormat('en-CA', {timeZone:'America/New_York', year:'numeric',month:'2-digit',day:'2-digit'});
-const read = p => JSON.parse(fs.readFileSync(p, 'utf8'));
+const read = readDataSync;
 const write = (p, data) => { fs.mkdirSync(path.dirname(p), {recursive:true}); fs.writeFileSync(p, JSON.stringify(data, null, 2) + '\n'); };
 const round = n => Number.isFinite(n) ? Math.round(n * 1000) / 1000 : null;
 export const contractKey = r => `${r.ticker}:${r.expiration}:${r.optionType ?? 'put'}:${r.strike}`;
@@ -104,7 +105,7 @@ function sourceInventory(wiki, dataset) {
   }
   return entries;
 }
-function loadSnapshots(root, startDate) {
+async function loadSnapshots(root, startDate) {
   const cacheRoot=path.join(root,'data/laok-comparison/cache');
   const snapshots=[];
   const referenceFile=path.join(root,'data/laok-reference/recommendations.json');
@@ -115,18 +116,18 @@ function loadSnapshots(root, startDate) {
   for(const day of fs.readdirSync(archive).filter(d=>d>=startDate).sort()) {
     const directory=path.join(archive,day);
     if(!fs.statSync(directory).isDirectory()) continue;
-    for(const name of fs.readdirSync(directory).filter(n=>n.endsWith('.json')).sort()) {
+    for(const name of fs.readdirSync(directory).filter(n=>n.endsWith('.json') || n.endsWith('.parquet')).sort()) {
       const filename=path.join(directory,name), stat=fs.statSync(filename);
-      const cache=path.join(cacheRoot,day,name);
-      let data=fs.existsSync(cache)?read(cache):null;
+      const cache=path.join(cacheRoot,day,name.replace(/\.json$/,'.parquet'));
+      let data=fs.existsSync(cache)?await readData(cache):null;
       if(!data || data.cacheVersion!==2 || data.universeKey!==universeKey || data.size!==stat.size || data.mtime!==stat.mtimeMs) {
-        const raw=read(filename);
+        const raw=await readData(filename);
         data={cacheVersion:2,universeKey,size:stat.size,mtime:stat.mtimeMs,generatedAt:raw.generatedAt,session:raw.session,fresh:raw.fresh,coverage:raw.coverage,
           candidates:(raw.candidates??[]).filter(c=>c.optionType==='put' && tickers.has(c.ticker)).map(slim)};
-        write(cache,data);
+        writeDataSync(cache,data);
       }
       if(!data.generatedAt) continue;
-      snapshots.push({...data,file:path.relative(root,filename),decisionPath:path.join(root,'data/laok-comparison/decisions',day,name)});
+      snapshots.push({...data,file:path.relative(root,filename),decisionPath:path.join(root,'data/laok-comparison/decisions',day,legacyName(name))});
     }
   }
   return snapshots.sort((a,b)=>Date.parse(a.generatedAt)-Date.parse(b.generatedAt));
@@ -207,19 +208,19 @@ function markdown(report) {
   return lines.join('\n')+'\n';
 }
 export function freezeSnapshot(snapshotPath, root=ROOT, recordedAt=new Date().toISOString()) {
-    const filename=path.resolve(snapshotPath);
+    const filename=resolveDataPath(path.resolve(snapshotPath));
     const snapshot=read(filename);
     if(snapshot.fresh!==true || !snapshot.candidates?.length) throw new Error('Only explicitly fresh successful snapshots can freeze a forward decision');
     const relative=path.relative(path.join(root,'data/snapshots'),filename);
     if(relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Snapshot must be inside data/snapshots');
-    const destination=path.join(root,'data/laok-comparison/decisions',relative);
-    const decision={...makeDecision(snapshot),snapshotFile:path.relative(root,filename),snapshotSha256:sha(fs.readFileSync(filename)),recordedAt};
+    const destination=path.join(root,'data/laok-comparison/decisions',relative.replace(/\.parquet$/,'.json'));
+    const decision={...makeDecision(snapshot),snapshotFile:path.relative(root,filename),snapshotSha256:sourceDigest(filename),recordedAt};
     // Exclusive create: re-running never overwrites a decision made by an older version.
     fs.mkdirSync(path.dirname(destination),{recursive:true});
     try {fs.writeFileSync(destination,JSON.stringify(decision,null,2)+'\n',{flag:'wx'});} catch(e){if(e.code!=='EEXIST') throw e;}
     return {decisionFile:path.relative(root,destination)};
 }
-export function main(args=process.argv.slice(2)) {
+export async function main(args=process.argv.slice(2)) {
   const root=ROOT;
   const snapshotArg=args.indexOf('--snapshot');
   if(snapshotArg>=0) {
@@ -233,13 +234,13 @@ export function main(args=process.argv.slice(2)) {
   }
   const inventory=sourceInventory(wiki,dataset);
   if(inventory.some(s=>s.status==='source_changed_or_missing')) throw new Error('Source image changed or missing; verify provenance before comparing');
-  const snapshots=loadSnapshots(root,dataset.sources[0].date);
+  const snapshots=await loadSnapshots(root,dataset.sources[0].date);
   const decisions=new Map();
   for(const s of snapshots) if(fs.existsSync(s.decisionPath)) {
     const d=read(s.decisionPath);
     // A decision recorded after publication can never become a forward observation.
     const source=dataset.sources.find(src=>chooseSnapshot([s],src.publishedAt));
-    if(source && Date.parse(d.recordedAt)<=Date.parse(source.publishedAt) && d.snapshotSha256===sha(fs.readFileSync(path.join(root,s.file)))) decisions.set(s.file,d);
+    if(source && Date.parse(d.recordedAt)<=Date.parse(source.publishedAt) && d.snapshotSha256===sourceDigest(path.join(root,s.file))) decisions.set(s.file,d);
   }
   const report={...buildComparison(dataset,snapshots,decisions),sourceWikiRoot:wiki,inventory,otherObservations:dataset.otherObservations ?? []};
   const {sourceWikiRoot: _localWikiRoot, ...publicReport} = report;
@@ -248,4 +249,4 @@ export function main(args=process.argv.slice(2)) {
   fs.writeFileSync(destination,markdown(report));
   console.log(JSON.stringify({summary:report.summary,pendingSources:inventory.filter(s=>s.status==='needs_transcription'),report:destination},null,2));
 }
-if(process.argv[1]===fileURLToPath(import.meta.url)) main();
+if(process.argv[1]===fileURLToPath(import.meta.url)) await main();

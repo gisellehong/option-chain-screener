@@ -18,10 +18,13 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from opend_storage import read_document, write_document
+
 ROOT = Path(__file__).resolve().parents[1]
 WATCHLIST_PATH = ROOT / "config/watchlists.json"
-REAL_OPTIONS_PATH = ROOT / "src/data/generated/realOptions.json"
-META_PATH = ROOT / "src/data/generated/realOptions.meta.json"
+REAL_OPTIONS_PATH = ROOT / "src/data/generated/realOptions.parquet"
+META_PATH = ROOT / "src/data/generated/realOptions.meta.parquet"
 TRACKING_PATH = ROOT / "src/data/generated/tracking.json"
 GEX_PATH = ROOT / "src/data/generated/gex.json"
 NEWS_PATH = ROOT / "src/data/generated/watchlistNews.json"
@@ -87,7 +90,7 @@ def load_env(path: Path) -> None:
 def read_json(path: Path, fallback: Any) -> Any:
     if not path.exists():
         return fallback
-    return json.loads(path.read_text(encoding="utf-8"))
+    return read_document(path)
 
 
 def unique_tickers(values: list[str]) -> list[str]:
@@ -115,12 +118,18 @@ def load_watchlists(path: Path) -> dict[str, list[str]]:
 def run_fetch(tickers: list[str], output: Path) -> dict[str, Any]:
     cmd = [sys.executable, "scripts/fetch-moomoo-data.py", "--output", str(output), *tickers]
     completed = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=False)
-    return {
+    result = {
         "exitCode": completed.returncode,
         "stdout": completed.stdout,
         "stderr": completed.stderr,
         "command": " ".join(cmd),
     }
+    if completed.returncode == 0:
+        index_cmd = [sys.executable, 'scripts/fetch-spx-options.py']
+        index = subprocess.run(index_cmd, cwd=ROOT, text=True, capture_output=True, check=False)
+        result['indexOptions'] = {'exitCode': index.returncode, 'stdout': index.stdout,
+                                  'stderr': index.stderr, 'command': ' '.join(index_cmd)}
+    return result
 
 
 def run_gex_fetch(ticker: str, output: Path) -> dict[str, Any]:
@@ -700,8 +709,8 @@ def run_git(args: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[st
 
 def publish_generated_data(session: str, generated_at: str) -> dict[str, Any]:
     copied_paths = [
-        "src/data/generated/realOptions.json",
-        "src/data/generated/realOptions.meta.json",
+        "src/data/generated/realOptions.parquet",
+        "src/data/generated/realOptions.meta.parquet",
         "src/data/generated/tracking.json",
         "src/data/generated/laokComparison.json",
         "src/data/generated/gex.json",
@@ -730,6 +739,15 @@ def publish_generated_data(session: str, generated_at: str) -> dict[str, Any]:
                 "commit": None,
             }
         worktree_added = True
+
+        # The data-only publisher must not send Parquet files to an older
+        # deployed application that still imports realOptions.json.
+        deployed_app = publish_root / 'src/App.tsx'
+        if not deployed_app.exists() or 'virtual:opend-options' not in deployed_app.read_text():
+            return {'enabled': True, 'published': False, 'commit': None,
+                    'error': 'Deploy the Parquet reader code before publishing Parquet data.'}
+        # Node resolves packages relative to the isolated checkout, not cwd.
+        (publish_root / 'node_modules').symlink_to(ROOT / 'node_modules', target_is_directory=True)
 
         for relative_path in copied_paths:
             source = ROOT / relative_path
@@ -837,7 +855,7 @@ def write_outputs(
 ) -> dict[str, Any]:
     stamp = generated_at.replace(":", "").replace("-", "").replace("+", "_").replace(".", "_")
     date_part = generated_at[:10]
-    snapshot_path = SNAPSHOT_ROOT / date_part / f"{args.session}-{stamp}.json"
+    snapshot_path = SNAPSHOT_ROOT / date_part / f"{args.session}-{stamp}.parquet"
     report_path = REPORT_ROOT / date_part / f"{args.session}-{stamp}.md"
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -850,9 +868,9 @@ def write_outputs(
         "candidateCount": len(candidates),
         "fresh": not args.skip_fetch and fetch_result.get("exitCode") == 0,
         "candidates": candidates,
-        "coverage": read_json(args.output.with_suffix(".coverage.json"), None) if not args.skip_fetch and fetch_result.get("exitCode") == 0 else None,
+        "coverage": read_json(args.output.with_suffix(".coverage.parquet"), None) if not args.skip_fetch and fetch_result.get("exitCode") == 0 else None,
     }
-    snapshot_path.write_text(json.dumps(snapshot_payload, indent=2) + "\n", encoding="utf-8")
+    write_document(snapshot_path, snapshot_payload)
     # Freeze decisions before any future LaoK source ingestion or retrospective tuning.
     if snapshot_payload["fresh"] and candidates:
         subprocess.run(
@@ -873,7 +891,7 @@ def write_outputs(
         "gex": gex_result,
         "news": news_result,
     }
-    args.meta_output.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    write_document(args.meta_output, metadata)
     return metadata
 
 

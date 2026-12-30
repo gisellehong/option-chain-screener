@@ -40,6 +40,33 @@ class SignalTests(unittest.TestCase):
 if __name__=='__main__':unittest.main()
 
 class QuarterHourTests(unittest.TestCase):
+    def test_successful_stock_fetch_also_collects_index_puts_and_records_failures(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        calls = [SimpleNamespace(returncode=0, stdout='stocks', stderr=''),
+                 SimpleNamespace(returncode=1, stdout='', stderr='index source unavailable')]
+        with patch.object(snapshot.subprocess, 'run', side_effect=calls) as run:
+            result = snapshot.run_fetch(['SPY'], Path('options.parquet'))
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(result['exitCode'], 0)
+        self.assertEqual(result['indexOptions']['exitCode'], 1)
+        self.assertIn('fetch-spx-options.py', result['indexOptions']['command'])
+
+    def test_snapshot_and_metadata_only_write_parquet(self):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from opend_storage import read_document
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            args=SimpleNamespace(session='manual',meta_output=root/'meta.parquet',output=root/'options.parquet',skip_fetch=True)
+            with patch.object(snapshot,'ROOT',root),patch.object(snapshot,'SNAPSHOT_ROOT',root/'snapshots'),patch.object(snapshot,'REPORT_ROOT',root/'reports'):
+                snapshot.write_outputs(args,'2026-10-06T19:00:00+08:00',{'leaps':[],'weekly_csp':['SOXL'],'combined':['SOXL']},[],{'exitCode':None},'test',{}, {},{})
+            archive=next((root/'snapshots').rglob('*.parquet'))
+            self.assertFalse(read_document(archive)['fresh'])
+            self.assertEqual(read_document(args.meta_output)['candidateCount'],0)
+            self.assertEqual(list(root.rglob('*.json')),[])
+
     def test_quarter_hour_slots_preserve_close_and_have_no_duplicates(self):
         from datetime import datetime
         spec=importlib.util.spec_from_file_location('due',Path(__file__).parents[1]/'run-due-snapshot.py')

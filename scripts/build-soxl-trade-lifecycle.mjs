@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import {readData} from "./opend-storage.mjs";
 
 const root = process.cwd();
 const snapshotsRoot = path.join(root, "data/snapshots");
@@ -161,9 +162,9 @@ for (const directoryName of fs.readdirSync(snapshotsRoot).sort()) {
   if (!fs.statSync(directoryPath).isDirectory()) continue;
 
   for (const filename of fs.readdirSync(directoryPath).sort()) {
-    if (!filename.endsWith(".json")) continue;
+    if (!filename.endsWith(".json") && !filename.endsWith(".parquet")) continue;
     const filePath = path.join(directoryPath, filename);
-    const snapshot = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const snapshot = await readData(filePath);
     if (!snapshot.generatedAt) continue;
 
     parsedSnapshotCount += 1;

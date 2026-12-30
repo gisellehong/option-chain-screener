@@ -19,8 +19,11 @@ from pathlib import Path
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from opend_storage import read_document, write_document
+
 DEFAULT_UNIVERSE = ["AAPL", "AMD", "NVDA", "TSLA", "MSFT", "SMH"]
-DEFAULT_OUTPUT_PATH = Path("src/data/generated/realOptions.json")
+DEFAULT_OUTPUT_PATH = Path("src/data/generated/realOptions.parquet")
 DEFAULT_TRACKED_TRADES_PATH = Path("data/youtuber-trades/trades.json")
 OPTION_CHAIN_DELAY_SECONDS = 3.1
 SNAPSHOT_DELAY_SECONDS = 0.55
@@ -30,6 +33,9 @@ SOXL_CONSERVATIVE_EXPIRATIONS = 6
 SOXL_HISTORY_LOOKBACK_YEARS = 8
 COMPARISON_MAX_DTE = 63
 COMPARISON_STRIKE_RANGE = (0.40, 1.10)
+# OTM calls on SOXL weekly Fridays, kept for sell-call delta calibration
+# (analysis/soxl-call-delta-calibration-2026-11).
+SOXL_OTM_CALL_STRIKE_RANGE = (1.0, 1.6)
 NEW_YORK_TZ = ZoneInfo("America/New_York")
 
 
@@ -71,6 +77,11 @@ def normalize_code(ticker: str) -> str:
 
 def display_ticker(code: str) -> str:
     return code.split(".", 1)[1] if "." in code else code
+
+
+def apply_download_exclusions(codes, watchlist_config):
+    excluded = {normalize_code(t) for t in watchlist_config.get('excluded', [])}
+    return [code for code in codes if normalize_code(code) not in excluded]
 
 
 def days_to_expiration(expiration: str) -> int:
@@ -221,15 +232,15 @@ def inventory_call(cache_root: Path, method: str, function: Any, **kwargs: Any) 
     now = datetime.now(NEW_YORK_TZ)
     slot = f"{now.date()}-{'pm' if now.hour >= 12 else 'am'}"
     key = '-'.join([method, str(kwargs['code']), str(kwargs.get('start', 'all'))])
-    filename = cache_root / slot / f"{key}.json"
+    filename = cache_root / slot / f"{key}.parquet"
     if filename.exists():
-        return json.loads(filename.read_text())
+        return read_document(filename)
     rows = frame_records(call_or_raise(method, function, **kwargs))
     # Persist only the definition fields we actually use, never quote/account data.
     rows = [{k: str(r[k]) if k == 'option_type' else r[k] for k in
              ('code', 'strike_time', 'strike_price', 'option_type') if k in r} for r in rows]
     filename.parent.mkdir(parents=True, exist_ok=True)
-    filename.write_text(json.dumps(rows, default=str))
+    write_document(filename, rows)
     time.sleep(OPTION_CHAIN_DELAY_SECONDS)
     return rows
 
@@ -243,6 +254,42 @@ class InventoryContext:
         if name in {"get_option_chain", "get_option_expiration_date"}:
             return lambda **kwargs: (RET_OK, inventory_call(self.cache_root, name, function, **kwargs))
         return function
+
+
+def hex_bytes(value: Any) -> Any:
+    # request_history_kline page keys are bytes, both returned and passed back as page_req_key.
+    if isinstance(value, bytes):
+        return value.hex()
+    if isinstance(value, dict):
+        return {key: hex_bytes(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [hex_bytes(item) for item in value]
+    return value
+
+
+class RecordingContext:
+    """Retain all fields returned by successful OpenD quote/history calls."""
+    def __init__(self, context, root):
+        self.context, self.root, self.sequence = context, root, 0
+
+    def __getattr__(self, name):
+        function = getattr(self.context, name)
+        if name not in {'get_market_snapshot', 'get_option_chain', 'get_option_expiration_date', 'request_history_kline'}:
+            return function
+        def recorded(*args, **kwargs):
+            requested_at = datetime.now(NEW_YORK_TZ).isoformat()
+            result = function(*args, **kwargs)
+            received_at = datetime.now(NEW_YORK_TZ).isoformat()
+            if result[0] == RET_OK:
+                self.sequence += 1
+                write_document(self.root / f'{self.sequence:04d}-{name}.parquet', {
+                    'method': name, 'requestedAt': requested_at, 'receivedAt': received_at,
+                    'args': hex_bytes(list(args)), 'kwargs': hex_bytes(kwargs),
+                    'pageRequestKey': hex_bytes(result[2]) if len(result) > 2 else None,
+                    'quotes': frame_records(result[1]),
+                })
+            return result
+        return recorded
 
 
 def get_snapshot_map(quote_ctx: OpenQuoteContext, codes: list[str]) -> dict[str, dict[str, Any]]:
@@ -375,10 +422,15 @@ def collect_chain_codes(
     conservative_expirations: set[str] | None = None,
     comparison_expirations: set[str] | None = None,
     audit: list[dict[str, Any]] | None = None,
+    put_scope: dict[str, Any] | None = None,
+    call_expirations: set[str] | None = None,
+    otm_call_expirations: set[str] | None = None,
 ) -> list[str]:
     option_codes: set[str] = set()
     selected_expirations = sorted(set(expirations[:max_expirations]) | {str(c["expiration"]) for c in tracked_contracts if str(c.get("expiration", "")) in expirations})
     selected_expirations = sorted(set(selected_expirations) | (comparison_expirations or set()))
+    if put_scope:
+        selected_expirations = sorted(set(selected_expirations) | set(put_scope['expirations']))
     tracked_keys = {
         (
             str(contract.get("expiration")),
@@ -408,12 +460,19 @@ def collect_chain_codes(
             if (expiration, opt_type, round(strike, 4)) in tracked_keys:
                 option_codes.add(str(option_code))
                 continue
-            if opt_type == "call" and underlying_price * 0.45 <= strike <= underlying_price * 0.9:
+            if opt_type == "call" and (call_expirations is None or expiration in call_expirations) and underlying_price * 0.45 <= strike <= underlying_price * 0.9:
+                option_codes.add(str(option_code))
+            otm_call_floor, otm_call_ceiling = SOXL_OTM_CALL_STRIKE_RANGE
+            if opt_type == "call" and expiration in (otm_call_expirations or set()) and underlying_price * otm_call_floor <= strike <= underlying_price * otm_call_ceiling:
                 option_codes.add(str(option_code))
             put_floor = 0.55 if expiration in (conservative_expirations or set()) else 0.65
             put_ceiling = 1.0
             if expiration in (comparison_expirations or set()):
                 put_floor, put_ceiling = COMPARISON_STRIKE_RANGE
+            if put_scope:
+                if expiration not in put_scope['expirations']:
+                    continue
+                put_floor, put_ceiling = put_scope['minStrikeRatio'], put_scope['maxStrikeRatio']
             if opt_type == "put" and underlying_price * put_floor <= strike <= underlying_price * put_ceiling:
                 option_codes.add(str(option_code))
         if expiration != selected_expirations[-1] and not isinstance(quote_ctx, InventoryContext):
@@ -509,6 +568,10 @@ def fetch_ticker_candidates(
     )
     conservative_expirations = friday_expiration_dates(quote_ctx, code) if display_ticker(code) == "SOXL" else []
     comparison_expirations = expiration_dates(quote_ctx, code, 0, COMPARISON_MAX_DTE, 1000) if code in getattr(args, 'comparison_codes', set()) else []
+    put_scope = getattr(args, 'put_collection', {}).get(display_ticker(code))
+    if put_scope:
+        put_scope = dict(put_scope)
+        put_scope['expirations'] = expiration_dates(quote_ctx, code, put_scope['minDte'], put_scope['maxDte'], 1000000)
     tracked_expirations = [
         str(contract["expiration"])
         for contract in tracked_contracts
@@ -528,6 +591,9 @@ def fetch_ticker_candidates(
         set(conservative_expirations),
         set(comparison_expirations),
         audit,
+        put_scope,
+        set(weekly_expirations + leaps_expirations) if put_scope else None,
+        set(conservative_expirations),
     )
     option_snapshots = get_snapshot_map(quote_ctx, option_codes) if option_codes else {}
     candidates = [
@@ -572,14 +638,14 @@ def fetch_ticker_candidates(
     return candidates, {
         "ticker": display_ticker(code),
         "underlyingPrice": underlying_price,
-        "expirations": len(set(all_expirations) | set(comparison_expirations)),
+        "expirations": len(set(all_expirations) | set(comparison_expirations) | set(put_scope['expirations'] if put_scope else [])),
         "conservativeFridayExpirations": conservative_expirations,
         "probabilityHistoryError": probability_history_error,
         "trackedContracts": len(tracked_contracts),
         "optionCodes": len(option_codes),
         "candidates": len(candidates),
         "coverage": {"ticker": display_ticker(code), "comparisonMaxDte": COMPARISON_MAX_DTE if comparison_expirations else None,
-                     "expirations": sorted(set(all_expirations[:args.max_expirations_per_ticker]) | set(comparison_expirations) | set(tracked_expirations)), "contracts": audit,
+                     "expirations": sorted(set(all_expirations[:args.max_expirations_per_ticker]) | set(comparison_expirations) | set(tracked_expirations) | set(put_scope['expirations'] if put_scope else [])), "contracts": audit,
                      "requested": len(requested), "returned": len(option_snapshots), "usable": len(candidates)},
     }
 
@@ -587,6 +653,8 @@ def fetch_ticker_candidates(
 def main() -> int:
     started = time.monotonic()
     args = parse_args()
+    if args.output.suffix != '.parquet':
+        raise RuntimeError('OpenD output must use .parquet')
     codes = [normalize_code(ticker) for ticker in (args.tickers or DEFAULT_UNIVERSE)]
     tracked_contracts_by_code = load_active_tracked_contracts(args.tracked_trades)
     private_path = Path(__file__).resolve().parents[1] / "data/private/ledger.local.json"
@@ -595,6 +663,7 @@ def main() -> int:
         if code not in codes:
             codes.append(code)
     project_root = Path(__file__).resolve().parents[1]
+    args.put_collection = json.loads((project_root / 'config/put-collection.json').read_text())
     args.comparison_codes = comparison_universe(project_root / "data/laok-reference/recommendations.json")
     codes = sorted(set(codes) | args.comparison_codes)
     for code, contracts in load_comparison_contracts(
@@ -604,12 +673,14 @@ def main() -> int:
         tracked_contracts_by_code.setdefault(code, []).extend(contracts)
         if code not in codes:
             codes.append(code)
+    codes = apply_download_exclusions(codes, json.loads((project_root / 'config/watchlists.json').read_text()))
     all_candidates: list[dict[str, Any]] = []
     summaries: list[dict[str, Any]] = []
 
     ensure_opend_available(args.host, args.port)
     quote_ctx = OpenQuoteContext(host=args.host, port=args.port)
-    inventory_ctx = InventoryContext(quote_ctx, project_root / "data/option-inventory")
+    raw_root = project_root / 'data/opend-raw' / datetime.now(NEW_YORK_TZ).strftime('%Y-%m-%d/%H%M%S-%f')
+    inventory_ctx = InventoryContext(RecordingContext(quote_ctx, raw_root), project_root / "data/option-inventory")
     try:
         for code in codes:
             candidates, summary = fetch_ticker_candidates(
@@ -626,11 +697,13 @@ def main() -> int:
         quote_ctx.close()
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(all_candidates, indent=2) + "\n", encoding="utf-8")
     coverage = {"schemaVersion": 1, "generatedAt": datetime.now(NEW_YORK_TZ).isoformat(),
                 "elapsedSeconds": round(time.monotonic() - started, 2),
                 "tickers": [s.pop('coverage') for s in summaries]}
-    args.output.with_suffix('.coverage.json').write_text(json.dumps(coverage) + '\n')
+    # Archive before replacing latest, even when later scheduler steps fail.
+    write_document(raw_root / 'collected.parquet', {'candidates': all_candidates, 'coverage': coverage})
+    write_document(args.output, all_candidates)
+    write_document(args.output.with_suffix('.coverage.parquet'), coverage)
     print(json.dumps({"outputPath": str(args.output), "summaries": summaries, "totalCandidates": len(all_candidates)}, indent=2))
     return 0
 
