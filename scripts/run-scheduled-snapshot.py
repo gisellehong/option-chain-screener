@@ -715,7 +715,6 @@ def run_git(args: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[st
 
 def publish_generated_data(session: str, generated_at: str) -> dict[str, Any]:
     # Option data goes through publish_scope, never as a copy of the local files.
-    # The Lao K comparison is not refreshed from here.
     copied_paths = [
         "src/data/generated/gex.json",
         "src/data/generated/watchlistNews.json",
@@ -878,12 +877,6 @@ def write_outputs(
         "coverage": read_json(args.output.with_suffix(".coverage.parquet"), None) if not args.skip_fetch and fetch_result.get("exitCode") == 0 else None,
     }
     write_document(snapshot_path, snapshot_payload)
-    # Freeze decisions before any future LaoK source ingestion or retrospective tuning.
-    if snapshot_payload["fresh"] and candidates:
-        subprocess.run(
-            ["node", str(ROOT / "scripts/compare-laok.mjs"), "--snapshot", str(snapshot_path)],
-            cwd=ROOT, check=True, capture_output=True, text=True,
-        )
     report_path.write_text(report, encoding="utf-8")
 
     metadata = {

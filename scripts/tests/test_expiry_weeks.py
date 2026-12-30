@@ -1,4 +1,5 @@
 import importlib.util
+import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
@@ -27,16 +28,7 @@ class ExpiryWeekTests(unittest.TestCase):
         self.assertNotIn('2026-10-08-P111', codes)
         self.assertIn('2026-10-06-P111', codes)
 
-    def test_soxl_comparison_range_unchanged(self):
-        class Context:
-            def get_option_chain(self, **kwargs):
-                return 0, [{'code': f'P{k}', 'strike_price': k, 'option_type': 'PUT'}
-                           for k in [39, 40, 100, 110, 111]]
-        codes = fetcher.collect_chain_codes(Context(), 'US.SOXL', ['2026-10-09'], 100, 24, [],
-                                             comparison_expirations={'2026-10-09'})
-        self.assertEqual(codes, ['P100', 'P110', 'P40'])
-
-    def test_covered_call_ticker_fetches_calls_and_comparison_puts_only(self):
+    def test_covered_call_ticker_fetches_calls_and_tracked_puts_only(self):
         import argparse
         quotes = []
         class Context:
@@ -48,17 +40,17 @@ class ExpiryWeekTests(unittest.TestCase):
         def snapshots(ctx, codes):
             quotes.append(codes)
             return {'US.SOXL': {'last_price': 100}} if codes == ['US.SOXL'] else {}
-        for comparison, puts in ((set(), []), ({'US.SOXL'}, ['P50', 'P94', 'P95'])):
+        for tracked, puts in (([], []), ([{'expiration': '2026-12-31', 'optionType': 'put', 'strike': 50}], ['2026-12-31-P50'])):
             args = argparse.Namespace(weekly_min_dte=1, weekly_max_dte=10, leaps_min_dte=365, leaps_max_dte=900,
-                                      max_expirations_per_ticker=24, comparison_codes=comparison,
+                                      max_expirations_per_ticker=24,
                                       covered_call_codes={'US.SOXL'}, call_data_only_codes={'US.SOXL'})
             with patch.object(fetcher, 'expiration_dates', side_effect=expirations), \
-                    patch.object(fetcher, 'friday_expiration_dates', return_value=[]), \
+                    patch.object(fetcher, 'market_today', return_value=date(2026, 12, 30)), \
                     patch.object(fetcher, 'get_snapshot_map', side_effect=snapshots), \
                     patch.object(fetcher, 'fetch_adjusted_daily_history', return_value=[]), \
                     patch.object(fetcher.time, 'sleep'):
-                fetcher.fetch_ticker_candidates(Context(), 'US.SOXL', args, [])
-            self.assertEqual(quotes[-1], sorted(f'{d}-{c}' for d in ('2026-12-31', '2027-03-03') for c in ['C95', 'C175'] + puts))
+                fetcher.fetch_ticker_candidates(Context(), 'US.SOXL', args, tracked)
+            self.assertEqual(quotes[-1], sorted([f'{d}-{c}' for d in ('2026-12-31', '2027-03-03') for c in ['C95', 'C175']] + puts))
 
     def test_configured_lists_reach_the_fetcher_without_exclusions(self):
         import json
@@ -93,11 +85,35 @@ class ExpiryWeekTests(unittest.TestCase):
                                                  put_scope=scope, call_expirations={long})
         self.assertEqual(codes, [short + '-PUT', long + '-CALL'])
 
-    def test_exclusions_apply_even_to_tracking_or_comparison_additions(self):
+    def test_exclusions_apply_even_to_tracked_additions(self):
         excluded = ['AAPL', 'AMZN', 'ASX', 'BRK.B', 'CRCL', 'INTC', 'SMH', 'SMR']
         codes = ['US.' + ticker for ticker in excluded] + ['US.SOXL', 'US.SPY', 'US.NBIS']
         self.assertEqual(fetcher.apply_download_exclusions(codes, {'excluded': excluded}),
                          ['US.SOXL', 'US.SPY', 'US.NBIS'])
+
+    def test_inventory_cache_reuses_definitions_and_refreshes_at_noon(self):
+        from unittest.mock import Mock
+        method=Mock(return_value=(0,[{'code':'US.X','strike_price':50,'option_type':'PUT'}]))
+        with tempfile.TemporaryDirectory() as directory, patch.object(fetcher.time,'sleep'):
+            with patch.object(fetcher,'datetime') as clock:
+                clock.now.return_value=SimpleNamespace(date=lambda:date(2026,9,11),hour=9)
+                for _ in range(2):
+                    fetcher.inventory_call(Path(directory),'get_option_chain',method,code='US.SOXL',start='2026-09-18')
+                self.assertEqual(method.call_count,1)
+                clock.now.return_value=SimpleNamespace(date=lambda:date(2026,9,11),hour=12)
+                fetcher.inventory_call(Path(directory),'get_option_chain',method,code='US.SOXL',start='2026-09-18')
+                self.assertEqual(method.call_count,2)
+
+    def test_rate_limit_retries_but_other_errors_fail_immediately(self):
+        from unittest.mock import Mock
+        method=Mock(side_effect=[(1,'high frequency'),(0,[])])
+        with patch.object(fetcher.time,'sleep') as sleep:
+            self.assertEqual(fetcher.call_or_raise('chain',method),[])
+            sleep.assert_called_once_with(31)
+        with patch.object(fetcher.time,'sleep') as sleep:
+            with self.assertRaises(RuntimeError):
+                fetcher.call_or_raise('chain',lambda:(1,'permission denied'))
+            sleep.assert_not_called()
 
     def dates(self, today, dates):
         with patch.object(fetcher, 'market_today', return_value=date.fromisoformat(today)), patch.object(fetcher, 'expiration_dates', return_value=dates):

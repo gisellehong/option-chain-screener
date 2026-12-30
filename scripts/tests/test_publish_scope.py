@@ -26,7 +26,7 @@ def row(**changes):
 
 class PublishScopeTests(unittest.TestCase):
     def setUp(self):
-        self.scope = p.PublicScope(fetcher, WATCHLISTS, SPY_PUTS, {'US.SOXL', 'US.LITE'}, [REFERENCE])
+        self.scope = p.PublicScope(fetcher, WATCHLISTS, SPY_PUTS, REFERENCE)
 
     def test_contracts_only_the_private_ledger_explains_are_withheld(self):
         for private in (
@@ -36,6 +36,7 @@ class PublishScopeTests(unittest.TestCase):
             {'ticker': 'SPY', 'dte': 400},                                        # long-dated SPY put
             {'ticker': 'SOXL', 'optionType': 'call', 'dte': 400, 'strike': 80.0},  # long-dated SOXL call
             {'ticker': 'SOXL', 'optionType': 'call', 'dte': 20, 'strike': 180.0},
+            {'ticker': 'SOXL', 'dte': 9},                                          # SOXL is call data only
             {'underlyingPrice': 0},
         ):
             self.assertFalse(self.scope.allows(row(**private)), private)
@@ -45,7 +46,6 @@ class PublishScopeTests(unittest.TestCase):
             {}, {'dte': 400}, {'dte': 400, 'optionType': 'call', 'strike': 80.0},
             {'dte': 51, 'expiration': '2027-02-19', 'strike': 80.0},              # referenced contract
             {'ticker': 'SPY', 'dte': 30, 'strike': 45.0},
-            {'ticker': 'SOXL', 'dte': 50, 'strike': 41.0},
             {'ticker': 'SOXL', 'optionType': 'call', 'dte': 50, 'strike': 170.0},
         ):
             self.assertTrue(self.scope.allows(row(**public)), public)
@@ -70,7 +70,7 @@ class PublishScopeTests(unittest.TestCase):
     def test_publisher_never_copies_local_option_files(self):
         source = (SCRIPTS / 'run-scheduled-snapshot.py').read_text()
         body = source[source.index('def publish_generated_data'):source.index('def write_outputs')]
-        for name in ('src/data/generated/realOptions', 'src/data/generated/tracking', 'laokComparison', 'soxl-trades', 'data/private'):
+        for name in ('src/data/generated/realOptions', 'src/data/generated/tracking', 'laok', 'soxl-trades', 'data/private'):
             self.assertNotIn(name, body)
 
 

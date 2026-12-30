@@ -19,10 +19,8 @@
     "scheduler:install": "node scripts/run-opend-python.mjs scripts/install-launchd-scheduler.py",
     "scheduler:status": "node scripts/run-opend-python.mjs scripts/install-launchd-scheduler.py --status",
     "scheduler:uninstall": "node scripts/run-opend-python.mjs scripts/install-launchd-scheduler.py --uninstall",
-    "validate:lao-k": "node scripts/validate-lao-k-strategy.mjs",
     "import:ledger": "node scripts/import-option-ledger.mjs",
     "test": "node --test scripts/tests/*.test.mjs && node scripts/run-opend-python.mjs -m unittest discover -s scripts/tests -p \"test_*.py\"",
-    "compare:laok": "node --max-old-space-size=8192 scripts/compare-laok.mjs",
     "fetch:spx-options": "node scripts/run-opend-python.mjs scripts/fetch-spx-options.py"
   },
   "dependencies": {

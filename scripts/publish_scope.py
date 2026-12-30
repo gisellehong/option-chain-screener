@@ -3,8 +3,8 @@
 
 The local fetch also quotes contracts from the private ledger. Publishing one of those
 would reveal a position, so a contract is published only when public settings alone
-explain it: the configured ranges, an AAG trade, or a Lao K reference. The private
-ledger is never read here, so nothing in the output can depend on it.
+explain it: the configured ranges or an AAG trade. The private ledger is never read
+here, so nothing in the output can depend on it.
 """
 from __future__ import annotations
 
@@ -45,29 +45,25 @@ def within(value: float, bounds: tuple[float, float]) -> bool:
 
 class PublicScope:
     def __init__(self, fetcher: Any, watchlists: dict[str, Any], put_collection: dict[str, Any],
-                 comparison: set[str], references: list[dict[str, list[dict[str, Any]]]]):
+                 references: dict[str, list[dict[str, Any]]]):
         self.fetcher = fetcher
         normalize = fetcher.normalize_code
         self.screened = {normalize(t) for key in ("leaps", "weekly_csp") for t in watchlists.get(key, [])}
         self.covered = {normalize(t) for t in watchlists.get("covered_call", [])}
-        self.comparison = comparison
         self.put_collection = {normalize(t): scope for t, scope in put_collection.items()}
         self.references = {
             (code, str(c["expiration"]), str(c["optionType"]), round(float(c["strike"]), 4))
-            for contracts_by_code in references for code, contracts in contracts_by_code.items() for c in contracts
+            for code, contracts in references.items() for c in contracts
         }
 
     @classmethod
     def load(cls, root: Path = ROOT, fetcher: Any = None) -> "PublicScope":
         fetcher = fetcher or load_fetcher()
-        laok = root / "data/laok-reference/recommendations.json"
         return cls(
             fetcher,
             json.loads((root / "config/watchlists.json").read_text(encoding="utf-8")),
             json.loads((root / "config/put-collection.json").read_text(encoding="utf-8")),
-            fetcher.comparison_universe(laok),
-            [fetcher.load_active_tracked_contracts(root / "data/youtuber-trades/trades.json"),
-             fetcher.load_comparison_contracts(laok, root / "data/laok-comparison/decisions")],
+            fetcher.load_active_tracked_contracts(root / "data/youtuber-trades/trades.json"),
         )
 
     def allows(self, row: dict[str, Any]) -> bool:
@@ -81,7 +77,7 @@ class PublicScope:
             return False
         ratio = strike / price
         call_only = code in self.covered and code not in self.screened
-        in_windows = (code in self.screened or code in self.comparison) and not call_only and (
+        in_windows = code in self.screened and not call_only and (
             within(dte, f.WEEKLY_DTE) or within(dte, f.LEAPS_DTE))
         if kind == "call":
             return (code in self.covered and within(dte, (0, f.COVERED_CALL_MAX_DTE)) and within(ratio, f.COVERED_CALL_STRIKE_RANGE)
@@ -89,8 +85,7 @@ class PublicScope:
         scope = self.put_collection.get(code)
         if scope:
             return within(dte, (scope["minDte"], scope["maxDte"])) and within(ratio, (scope["minStrikeRatio"], scope["maxStrikeRatio"]))
-        return (code in self.comparison and within(dte, (0, f.COMPARISON_MAX_DTE)) and within(ratio, f.COMPARISON_STRIKE_RANGE)
-                or in_windows and within(ratio, f.SCREENER_PUT_STRIKE_RANGE))
+        return in_windows and within(ratio, f.SCREENER_PUT_STRIKE_RANGE)
 
 
 def public_candidates(rows: list[dict[str, Any]], scope: PublicScope) -> list[dict[str, Any]]:

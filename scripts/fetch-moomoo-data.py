@@ -35,8 +35,6 @@ WEEKLY_DTE = (1, 10)
 LEAPS_DTE = (365, 900)
 SCREENER_CALL_STRIKE_RANGE = (0.45, 0.90)
 SCREENER_PUT_STRIKE_RANGE = (0.65, 1.0)
-COMPARISON_MAX_DTE = 63
-COMPARISON_STRIKE_RANGE = (0.40, 1.10)
 # Calls collected for tickers in the watchlists' "covered_call" list: every listed
 # expiration up to this DTE, at strikes within this multiple of the underlying price.
 COVERED_CALL_MAX_DTE = 63
@@ -203,40 +201,6 @@ def load_active_tracked_contracts(path: Path) -> dict[str, list[dict[str, Any]]]
             tracked[normalize_code(ticker)].append({"expiration": expiration, "optionType": "put", "strike": to_float(trade["longStrike"])})
     return tracked
 
-
-
-def load_comparison_contracts(reference_path: Path, decisions_root: Path) -> dict[str, list[dict[str, Any]]]:
-    """Keep source recommendations and frozen screener picks quoted until expiry.
-
-    These are paper observations, not personal positions or an expanded screener universe.
-    """
-    rows = []
-    if reference_path.exists():
-        rows.extend(json.loads(reference_path.read_text(encoding="utf-8")).get("recommendations", []))
-    if decisions_root.exists():
-        for filename in decisions_root.glob("*/*.json"):
-            decision = json.loads(filename.read_text(encoding="utf-8"))
-            for picks in decision.get("scenarios", {}).values():
-                rows.extend(picks)
-    tracked: dict[str, list[dict[str, Any]]] = {}
-    seen = set()
-    today = market_today().isoformat()
-    for row in rows:
-        ticker = str(row.get("ticker", "")).strip().upper()
-        expiration = str(row.get("expiration", ""))
-        strike = to_float(row.get("strike"))
-        option_type = option_type_value(row.get("optionType", "put"))
-        key = (ticker, expiration, strike, option_type)
-        if not ticker or not expiration or expiration < today or strike <= 0 or option_type is None or key in seen:
-            continue
-        seen.add(key)
-        tracked.setdefault(normalize_code(ticker), []).append({"expiration": expiration, "strike": strike, "optionType": option_type})
-    return tracked
-
-
-def comparison_universe(reference_path: Path) -> set[str]:
-    rows = json.loads(reference_path.read_text()).get("recommendations", []) if reference_path.exists() else []
-    return {normalize_code(t) for t in ["SOXL", "NBIS", "LITE"] + [r["ticker"] for r in rows if r.get("ticker")]}
 
 
 def inventory_call(cache_root: Path, method: str, function: Any, **kwargs: Any) -> list[dict[str, Any]]:
@@ -432,7 +396,6 @@ def collect_chain_codes(
     max_expirations: int,
     tracked_contracts: list[dict[str, Any]],
     conservative_expirations: set[str] | None = None,
-    comparison_expirations: set[str] | None = None,
     audit: list[dict[str, Any]] | None = None,
     put_scope: dict[str, Any] | None = None,
     call_expirations: set[str] | None = None,
@@ -441,7 +404,6 @@ def collect_chain_codes(
 ) -> list[str]:
     option_codes: set[str] = set()
     selected_expirations = sorted(set(expirations[:max_expirations]) | {str(c["expiration"]) for c in tracked_contracts if str(c.get("expiration", "")) in expirations})
-    selected_expirations = sorted(set(selected_expirations) | (comparison_expirations or set()))
     selected_expirations = sorted(set(selected_expirations) | (otm_call_expirations or set()))
     if put_scope:
         selected_expirations = sorted(set(selected_expirations) | set(put_scope['expirations']))
@@ -484,8 +446,6 @@ def collect_chain_codes(
             put_floor, put_ceiling = SCREENER_PUT_STRIKE_RANGE
             if expiration in (conservative_expirations or set()):
                 put_floor = 0.55
-            if expiration in (comparison_expirations or set()):
-                put_floor, put_ceiling = COMPARISON_STRIKE_RANGE
             if put_scope:
                 if expiration not in put_scope['expirations']:
                     continue
@@ -586,8 +546,7 @@ def fetch_ticker_candidates(
         args.leaps_max_dte,
         args.max_expirations_per_ticker,
     )
-    conservative_expirations = friday_expiration_dates(quote_ctx, code) if display_ticker(code) == "SOXL" else []
-    comparison_expirations = expiration_dates(quote_ctx, code, 0, COMPARISON_MAX_DTE, 1000) if code in getattr(args, 'comparison_codes', set()) else []
+    conservative_expirations = friday_expiration_dates(quote_ctx, code) if display_ticker(code) == "SOXL" and not call_data_only else []
     put_scope = getattr(args, 'put_collection', {}).get(display_ticker(code))
     if put_scope:
         put_scope = dict(put_scope)
@@ -609,13 +568,12 @@ def fetch_ticker_candidates(
         args.max_expirations_per_ticker,
         tracked_contracts,
         set(conservative_expirations),
-        set(comparison_expirations),
         audit,
         put_scope,
         set(weekly_expirations + leaps_expirations) if put_scope or call_data_only else None,
         set(covered_call_expirations),
-        # Call data only: puts stay limited to what the LaoK comparison collects.
-        set(conservative_expirations + comparison_expirations) if call_data_only else None,
+        # Call data only: no puts except tracked contracts.
+        set() if call_data_only else None,
     )
     option_snapshots = get_snapshot_map(quote_ctx, option_codes) if option_codes else {}
     candidates = [
@@ -636,7 +594,7 @@ def fetch_ticker_candidates(
                            'invalid_quote' if option_code not in mapped else 'available')
 
     probability_history_error = None
-    if display_ticker(code) == "SOXL":
+    if display_ticker(code) == "SOXL" and not call_data_only:
         try:
             history = fetch_adjusted_daily_history(quote_ctx, code)
         except RuntimeError as exc:
@@ -664,14 +622,14 @@ def fetch_ticker_candidates(
     return candidates, {
         "ticker": display_ticker(code),
         "underlyingPrice": underlying_price,
-        "expirations": len(set(all_expirations) | set(comparison_expirations) | set(covered_call_expirations) | set(put_scope['expirations'] if put_scope else [])),
+        "expirations": len(set(all_expirations) | set(covered_call_expirations) | set(put_scope['expirations'] if put_scope else [])),
         "conservativeFridayExpirations": conservative_expirations,
         "probabilityHistoryError": probability_history_error,
         "trackedContracts": len(tracked_contracts),
         "optionCodes": len(option_codes),
         "candidates": len(candidates),
-        "coverage": {"ticker": display_ticker(code), "comparisonMaxDte": COMPARISON_MAX_DTE if comparison_expirations else None,
-                     "expirations": sorted(set(all_expirations[:args.max_expirations_per_ticker]) | set(comparison_expirations) | set(covered_call_expirations) | set(tracked_expirations) | set(put_scope['expirations'] if put_scope else [])), "contracts": audit,
+        "coverage": {"ticker": display_ticker(code),
+                     "expirations": sorted(set(all_expirations[:args.max_expirations_per_ticker]) | set(covered_call_expirations) | set(tracked_expirations) | set(put_scope['expirations'] if put_scope else [])), "contracts": audit,
                      "requested": len(requested), "returned": len(option_snapshots), "usable": len(candidates)},
     }
 
@@ -690,15 +648,6 @@ def main() -> int:
             codes.append(code)
     project_root = Path(__file__).resolve().parents[1]
     args.put_collection = json.loads((project_root / 'config/put-collection.json').read_text())
-    args.comparison_codes = comparison_universe(project_root / "data/laok-reference/recommendations.json")
-    codes = sorted(set(codes) | args.comparison_codes)
-    for code, contracts in load_comparison_contracts(
-        project_root / "data/laok-reference/recommendations.json",
-        project_root / "data/laok-comparison/decisions",
-    ).items():
-        tracked_contracts_by_code.setdefault(code, []).extend(contracts)
-        if code not in codes:
-            codes.append(code)
     watchlist_config = json.loads((project_root / 'config/watchlists.json').read_text())
     args.covered_call_codes, args.call_data_only_codes = covered_call_scope(watchlist_config)
     codes = apply_download_exclusions(sorted(set(codes) | args.covered_call_codes), watchlist_config)
