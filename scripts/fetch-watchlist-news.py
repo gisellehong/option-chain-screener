@@ -69,6 +69,11 @@ COMPANY_ALIASES = {
     "SPCX": ["SpaceX", "Space Exploration Technologies", "SPCX"],
     "SOXL": ["Direxion Daily Semiconductor Bull", "SOXL"],
     "SNDK": ["SanDisk", "Sandisk"],
+    "ANT": ["Anthropic"],
+    "CSCO": ["Cisco"],
+    "CRWD": ["CrowdStrike"],
+    "PANW": ["Palo Alto Networks"],
+    "DIS": ["Disney"],
 }
 
 TAG_KEYWORDS = [
@@ -123,7 +128,7 @@ def load_tickers(path: Path, overrides: list[str]) -> list[str]:
     if overrides:
         return unique_tickers(overrides)
     raw = read_json(path, {})
-    return unique_tickers(list(raw.get("leaps", [])) + list(raw.get("weekly_csp", [])))
+    return unique_tickers(list(raw.get("leaps", [])) + list(raw.get("weekly_csp", [])) + list(raw.get("covered_call", [])))
 
 
 def feed_url(ticker: str) -> str:

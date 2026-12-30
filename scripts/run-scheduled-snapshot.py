@@ -114,10 +114,12 @@ def load_watchlists(path: Path) -> dict[str, list[str]]:
     raw = read_json(path, {})
     leaps = unique_tickers(raw.get("leaps", []))
     weekly = unique_tickers(raw.get("weekly_csp", []))
+    covered_call = unique_tickers(raw.get("covered_call", []))
     return {
         "leaps": leaps,
         "weekly_csp": weekly,
-        "combined": unique_tickers(leaps + weekly),
+        "covered_call": covered_call,  # Call data only: never scored or reported.
+        "combined": unique_tickers(leaps + weekly + covered_call),
     }
 
 

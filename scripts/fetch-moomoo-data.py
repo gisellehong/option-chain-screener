@@ -33,9 +33,10 @@ SOXL_CONSERVATIVE_EXPIRATIONS = 6
 SOXL_HISTORY_LOOKBACK_YEARS = 8
 COMPARISON_MAX_DTE = 63
 COMPARISON_STRIKE_RANGE = (0.40, 1.10)
-# OTM calls on SOXL weekly Fridays, kept for sell-call delta calibration
-# (analysis/soxl-call-delta-calibration-2026-11).
-SOXL_OTM_CALL_STRIKE_RANGE = (1.0, 1.6)
+# Calls collected for tickers in the watchlists' "covered_call" list: every listed
+# expiration up to this DTE, at strikes within this multiple of the underlying price.
+COVERED_CALL_MAX_DTE = 63
+COVERED_CALL_STRIKE_RANGE = (0.95, 1.75)
 NEW_YORK_TZ = ZoneInfo("America/New_York")
 
 
@@ -82,6 +83,13 @@ def display_ticker(code: str) -> str:
 def apply_download_exclusions(codes, watchlist_config):
     excluded = {normalize_code(t) for t in watchlist_config.get('excluded', [])}
     return [code for code in codes if normalize_code(code) not in excluded]
+
+
+def covered_call_scope(watchlist_config: dict[str, Any]) -> tuple[set[str], set[str]]:
+    """Covered-call codes, and those among them that no screener list uses (call data only)."""
+    covered = {normalize_code(t) for t in watchlist_config.get("covered_call", [])}
+    screened = {normalize_code(t) for key in ("leaps", "weekly_csp") for t in watchlist_config.get(key, [])}
+    return covered, covered - screened
 
 
 def days_to_expiration(expiration: str) -> int:
@@ -425,10 +433,12 @@ def collect_chain_codes(
     put_scope: dict[str, Any] | None = None,
     call_expirations: set[str] | None = None,
     otm_call_expirations: set[str] | None = None,
+    put_expirations: set[str] | None = None,
 ) -> list[str]:
     option_codes: set[str] = set()
     selected_expirations = sorted(set(expirations[:max_expirations]) | {str(c["expiration"]) for c in tracked_contracts if str(c.get("expiration", "")) in expirations})
     selected_expirations = sorted(set(selected_expirations) | (comparison_expirations or set()))
+    selected_expirations = sorted(set(selected_expirations) | (otm_call_expirations or set()))
     if put_scope:
         selected_expirations = sorted(set(selected_expirations) | set(put_scope['expirations']))
     tracked_keys = {
@@ -462,9 +472,11 @@ def collect_chain_codes(
                 continue
             if opt_type == "call" and (call_expirations is None or expiration in call_expirations) and underlying_price * 0.45 <= strike <= underlying_price * 0.9:
                 option_codes.add(str(option_code))
-            otm_call_floor, otm_call_ceiling = SOXL_OTM_CALL_STRIKE_RANGE
+            otm_call_floor, otm_call_ceiling = COVERED_CALL_STRIKE_RANGE
             if opt_type == "call" and expiration in (otm_call_expirations or set()) and underlying_price * otm_call_floor <= strike <= underlying_price * otm_call_ceiling:
                 option_codes.add(str(option_code))
+            if opt_type == "put" and put_expirations is not None and expiration not in put_expirations:
+                continue
             put_floor = 0.55 if expiration in (conservative_expirations or set()) else 0.65
             put_ceiling = 1.0
             if expiration in (comparison_expirations or set()):
@@ -552,14 +564,17 @@ def fetch_ticker_candidates(
     if underlying_price <= 0:
         raise RuntimeError(f"No usable underlying price returned for {code}")
 
-    weekly_expirations = expiration_dates(
+    covered_call = code in getattr(args, 'covered_call_codes', set())
+    call_data_only = code in getattr(args, 'call_data_only_codes', set())
+    covered_call_expirations = expiration_dates(quote_ctx, code, 0, COVERED_CALL_MAX_DTE, 1000) if covered_call else []
+    weekly_expirations = [] if call_data_only else expiration_dates(
         quote_ctx,
         code,
         args.weekly_min_dte,
         args.weekly_max_dte,
         args.max_expirations_per_ticker,
     )
-    leaps_expirations = expiration_dates(
+    leaps_expirations = [] if call_data_only else expiration_dates(
         quote_ctx,
         code,
         args.leaps_min_dte,
@@ -592,8 +607,10 @@ def fetch_ticker_candidates(
         set(comparison_expirations),
         audit,
         put_scope,
-        set(weekly_expirations + leaps_expirations) if put_scope else None,
-        set(conservative_expirations),
+        set(weekly_expirations + leaps_expirations) if put_scope or call_data_only else None,
+        set(covered_call_expirations),
+        # Call data only: puts stay limited to what the LaoK comparison collects.
+        set(conservative_expirations + comparison_expirations) if call_data_only else None,
     )
     option_snapshots = get_snapshot_map(quote_ctx, option_codes) if option_codes else {}
     candidates = [
@@ -638,14 +655,14 @@ def fetch_ticker_candidates(
     return candidates, {
         "ticker": display_ticker(code),
         "underlyingPrice": underlying_price,
-        "expirations": len(set(all_expirations) | set(comparison_expirations) | set(put_scope['expirations'] if put_scope else [])),
+        "expirations": len(set(all_expirations) | set(comparison_expirations) | set(covered_call_expirations) | set(put_scope['expirations'] if put_scope else [])),
         "conservativeFridayExpirations": conservative_expirations,
         "probabilityHistoryError": probability_history_error,
         "trackedContracts": len(tracked_contracts),
         "optionCodes": len(option_codes),
         "candidates": len(candidates),
         "coverage": {"ticker": display_ticker(code), "comparisonMaxDte": COMPARISON_MAX_DTE if comparison_expirations else None,
-                     "expirations": sorted(set(all_expirations[:args.max_expirations_per_ticker]) | set(comparison_expirations) | set(tracked_expirations) | set(put_scope['expirations'] if put_scope else [])), "contracts": audit,
+                     "expirations": sorted(set(all_expirations[:args.max_expirations_per_ticker]) | set(comparison_expirations) | set(covered_call_expirations) | set(tracked_expirations) | set(put_scope['expirations'] if put_scope else [])), "contracts": audit,
                      "requested": len(requested), "returned": len(option_snapshots), "usable": len(candidates)},
     }
 
@@ -673,7 +690,9 @@ def main() -> int:
         tracked_contracts_by_code.setdefault(code, []).extend(contracts)
         if code not in codes:
             codes.append(code)
-    codes = apply_download_exclusions(codes, json.loads((project_root / 'config/watchlists.json').read_text()))
+    watchlist_config = json.loads((project_root / 'config/watchlists.json').read_text())
+    args.covered_call_codes, args.call_data_only_codes = covered_call_scope(watchlist_config)
+    codes = apply_download_exclusions(sorted(set(codes) | args.covered_call_codes), watchlist_config)
     all_candidates: list[dict[str, Any]] = []
     summaries: list[dict[str, Any]] = []
 

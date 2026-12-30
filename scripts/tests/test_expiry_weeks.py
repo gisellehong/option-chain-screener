@@ -36,17 +36,50 @@ class ExpiryWeekTests(unittest.TestCase):
                                              comparison_expirations={'2026-10-09'})
         self.assertEqual(codes, ['P100', 'P110', 'P40'])
 
-    def test_soxl_otm_calls_only_on_friday_expirations(self):
+    def test_covered_call_ticker_fetches_calls_and_comparison_puts_only(self):
+        import argparse
+        quotes = []
+        class Context:
+            def get_option_chain(self, code, start, end):
+                return 0, [{'code': f'{start}-{kind[0]}{k}', 'strike_price': k, 'option_type': kind}
+                           for kind in ('CALL', 'PUT') for k in (50, 94, 95, 175, 176)]
+        def expirations(ctx, code, low, high, count):
+            return [d for d, dte in (('2026-12-31', 1), ('2027-03-03', 63), ('2027-03-04', 64), ('2028-01-21', 387)) if low <= dte <= high]
+        def snapshots(ctx, codes):
+            quotes.append(codes)
+            return {'US.SOXL': {'last_price': 100}} if codes == ['US.SOXL'] else {}
+        for comparison, puts in ((set(), []), ({'US.SOXL'}, ['P50', 'P94', 'P95'])):
+            args = argparse.Namespace(weekly_min_dte=1, weekly_max_dte=10, leaps_min_dte=365, leaps_max_dte=900,
+                                      max_expirations_per_ticker=24, comparison_codes=comparison,
+                                      covered_call_codes={'US.SOXL'}, call_data_only_codes={'US.SOXL'})
+            with patch.object(fetcher, 'expiration_dates', side_effect=expirations), \
+                    patch.object(fetcher, 'friday_expiration_dates', return_value=[]), \
+                    patch.object(fetcher, 'get_snapshot_map', side_effect=snapshots), \
+                    patch.object(fetcher, 'fetch_adjusted_daily_history', return_value=[]), \
+                    patch.object(fetcher.time, 'sleep'):
+                fetcher.fetch_ticker_candidates(Context(), 'US.SOXL', args, [])
+            self.assertEqual(quotes[-1], sorted(f'{d}-{c}' for d in ('2026-12-31', '2027-03-03') for c in ['C95', 'C175'] + puts))
+
+    def test_configured_lists_reach_the_fetcher_without_exclusions(self):
+        import json
+        config = json.loads((Path(__file__).parents[2] / 'config/watchlists.json').read_text())
+        covered, call_only = fetcher.covered_call_scope(config)
+        self.assertEqual((covered, call_only), ({'US.SOXL'}, {'US.SOXL'}))
+        listed = config['leaps'] + config['weekly_csp'] + config['covered_call']
+        self.assertEqual(fetcher.apply_download_exclusions(listed, config), listed)
+        self.assertEqual(fetcher.covered_call_scope({'weekly_csp': ['X'], 'covered_call': ['X']}), ({'US.X'}, set()))
+
+    def test_covered_calls_only_on_covered_call_expirations(self):
         class Context:
             def get_option_chain(self, code, start, end):
                 return 0, [{'code': f'{start}-C{k}', 'strike_price': k, 'option_type': 'CALL'}
-                           for k in [50, 95, 100, 130, 160, 161]]
+                           for k in [50, 94, 95, 130, 175, 176]]
         friday, other = '2026-11-13', '2026-11-11'
         with patch.object(fetcher.time, 'sleep'):
             codes = fetcher.collect_chain_codes(Context(), 'US.SOXL', [other, friday], 100, 24, [],
                                                  otm_call_expirations={friday})
-        self.assertEqual(codes, [other + '-C50', friday + '-C100', friday + '-C130', friday + '-C160',
-                                 friday + '-C50'])
+        self.assertEqual(codes, [other + '-C50', friday + '-C130', friday + '-C175', friday + '-C50',
+                                 friday + '-C95'])
 
     def test_spy_leaps_call_preserved_but_untracked_long_put_not_added(self):
         class Context:

@@ -1,3 +1,5 @@
+import watchlists from "../../config/watchlists.json";
+
 export type WatchlistCategory =
   | "ETF / Index"
   | "Thematic ETF"
@@ -9,7 +11,9 @@ export type WatchlistCategory =
   | "Energy / Nuclear"
   | "Space / Aerospace"
   | "Conglomerate / Defensive"
-  | "Telecom / Turnaround";
+  | "Telecom / Turnaround"
+  | "Cybersecurity"
+  | "Media / Consumer";
 
 export interface WatchlistNewsItem {
   date: string;
@@ -26,12 +30,13 @@ export interface WatchlistMetadata {
   ticker: string;
   companyName: string;
   category: WatchlistCategory;
-  strategyTags: Array<"LEAPS" | "Weekly CSP" | "Core monitor" | "Event risk" | "High beta">;
+  strategyTags: Array<"LEAPS" | "Weekly CSP" | "Call data" | "Core monitor" | "Event risk" | "High beta">;
   monitorReason: string;
   news: WatchlistNewsItem[];
 }
 
-export const watchlistMetadata: WatchlistMetadata[] = [
+/** Descriptions for current and past names. Only listed tickers are shown; see watchlistMetadata. */
+const allMetadata: WatchlistMetadata[] = [
   {
     ticker: "AAPL",
     companyName: "Apple",
@@ -474,5 +479,60 @@ export const watchlistMetadata: WatchlistMetadata[] = [
         tag: "storage",
       },
     ],
+  },  {
+    ticker: "CSCO",
+    companyName: "Cisco",
+    category: "Enterprise Software / Cloud",
+    strategyTags: ["Core monitor"],
+    monitorReason: "AI networking orders, enterprise spending, and recurring software revenue.",
+    news: [],
+  },
+  {
+    ticker: "CRWD",
+    companyName: "CrowdStrike",
+    category: "Cybersecurity",
+    strategyTags: ["High beta"],
+    monitorReason: "Security platform consolidation, recurring revenue growth, and valuation sensitivity.",
+    news: [],
+  },
+  {
+    ticker: "PANW",
+    companyName: "Palo Alto Networks",
+    category: "Cybersecurity",
+    strategyTags: ["Core monitor"],
+    monitorReason: "Security platform consolidation, billings growth, and acquisition integration.",
+    news: [],
+  },
+  {
+    ticker: "DIS",
+    companyName: "Disney",
+    category: "Media / Consumer",
+    strategyTags: ["Core monitor"],
+    monitorReason: "Streaming profitability, parks demand, and box-office performance.",
+    news: [],
+  },
+  {
+    ticker: "ANT",
+    companyName: "Anthropic",
+    category: "Mega-cap Tech / AI",
+    strategyTags: ["Event risk", "High beta"],
+    monitorReason: "Listed on NASDAQ on 2026-11-19; short price history, so trend and volatility readings are limited.",
+    news: [],
   },
 ];
+
+const listTags = [
+  ["LEAPS", watchlists.leaps],
+  ["Weekly CSP", watchlists.weekly_csp],
+  ["Call data", watchlists.covered_call],
+] as const;
+
+/** Names in config/watchlists.json, with list tags taken from that file. */
+export const watchlistMetadata: WatchlistMetadata[] = [
+  ...new Set([...watchlists.leaps, ...watchlists.weekly_csp, ...watchlists.covered_call]),
+].map((ticker) => {
+  const item = allMetadata.find((entry) => entry.ticker === ticker);
+  if (!item) throw new Error(`Add ${ticker} to watchlistMetadata.ts`);
+  const otherTags = item.strategyTags.filter((tag) => !listTags.some(([name]) => name === tag));
+  return { ...item, strategyTags: [...listTags.filter(([, tickers]) => tickers.includes(ticker)).map(([name]) => name), ...otherTags] };
+});

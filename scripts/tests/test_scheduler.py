@@ -114,3 +114,18 @@ class GexScheduleTests(unittest.TestCase):
                 self.assertEqual(due.due_soxl_gex_job(now, 10)['key'], item['key'])
         overnight = datetime(2026, 12, 30, 3, 0, tzinfo=due.NY_TZ)
         self.assertEqual(due.due_gex_job(overnight, 10)['key'], 'spx_gex_gth_0300')
+
+
+class WatchlistTests(unittest.TestCase):
+    def test_covered_call_ticker_is_fetched_but_never_scored(self):
+        from unittest.mock import patch
+        lists = snapshot.load_watchlists(snapshot.WATCHLIST_PATH)
+        self.assertEqual(lists['covered_call'], ['SOXL'])
+        self.assertIn('SOXL', lists['combined'])
+        self.assertEqual(len(lists['combined']), 16)
+        rows = [{'ticker': t} for t in lists['combined']]
+        with patch.object(snapshot.subprocess, 'run') as run:
+            run.return_value.stdout = '[]'
+            snapshot.score_active_strategies(rows, lists)
+        for call in run.call_args_list:
+            self.assertNotIn('SOXL', call.kwargs['input'])
