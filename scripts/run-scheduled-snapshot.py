@@ -19,6 +19,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fetch_alert
 from opend_storage import read_document, write_document
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +37,7 @@ SOXL_LIFECYCLE_PATH = ROOT / "data/soxl-trades/lifecycle.json"
 SOXL_LIFECYCLE_SCRIPT = ROOT / "scripts/build-soxl-trade-lifecycle.mjs"
 SNAPSHOT_ROOT = ROOT / "data/snapshots"
 REPORT_ROOT = ROOT / "data/reports"
+FETCH_ALERT_STATE_PATH = ROOT / "data/scheduler/fetch-alert.json"
 NY_TZ = ZoneInfo("America/New_York")
 TRACKING_SCHEMA_VERSION = 1
 
@@ -70,6 +72,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--gex-ticker", default="SPX", help="Ticker to refresh from InsiderFinance GEX.")
     parser.add_argument("--gex-output", type=Path, default=GEX_PATH)
     parser.add_argument("--send-telegram", action="store_true", help="Send the generated report to Telegram.")
+    parser.add_argument("--fetch-alerts", action="store_true", help="Send Telegram alerts when the option chain fetch fails or recovers.")
     parser.add_argument("--publish", action="store_true", help="Commit and push generated data after a successful fetch.")
     parser.add_argument("--no-publish", action="store_true", help="Disable AUTO_PUBLISH_GITHUB for this run.")
     parser.add_argument("--top", type=int, default=3, help="Number of candidates per strategy in the report.")
@@ -679,17 +682,16 @@ def build_report(
     return "\n".join(lines).strip() + "\n"
 
 
-def send_telegram(message: str) -> dict[str, Any]:
+def send_telegram(message: str, parse_mode: str | None = "Markdown") -> dict[str, Any]:
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     chat_id = os.getenv("TELEGRAM_CHAT_ID")
     if not token or not chat_id:
         return {"enabled": True, "sent": False, "error": "Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID"}
 
-    payload = urllib.parse.urlencode({
-        "chat_id": chat_id,
-        "text": message,
-        "parse_mode": "Markdown",
-    }).encode("utf-8")
+    fields = {"chat_id": chat_id, "text": message}
+    if parse_mode:
+        fields["parse_mode"] = parse_mode
+    payload = urllib.parse.urlencode(fields).encode("utf-8")
     request = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=payload)
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
@@ -697,6 +699,21 @@ def send_telegram(message: str) -> dict[str, Any]:
         return {"enabled": True, "sent": True, "error": None, "response": body}
     except Exception as exc:  # noqa: BLE001
         return {"enabled": True, "sent": False, "error": str(exc)}
+
+
+def alert_on_fetch(args: argparse.Namespace, fetch_result: dict[str, Any], candidate_count: int, previous_data_at: str | None) -> None:
+    if not args.fetch_alerts or args.skip_fetch:
+        return
+    fetch_alert.process(
+        FETCH_ALERT_STATE_PATH,
+        # Plain text: error messages can contain characters that break Markdown.
+        lambda message: send_telegram(message, parse_mode=None),
+        exit_code=fetch_result["exitCode"],
+        stderr=fetch_result["stderr"],
+        candidate_count=candidate_count,
+        session_label=SESSION_LABELS[args.session],
+        previous_data_at=previous_data_at,
+    )
 
 
 def env_truthy(name: str) -> bool:
@@ -905,9 +922,11 @@ def main() -> int:
 
     fetch_result = {"exitCode": None, "stdout": "", "stderr": "", "command": None}
     news_result = {"exitCode": None, "stdout": "", "stderr": "", "command": None}
+    previous_data_at = fetch_alert.file_time(args.output)
     if not args.skip_fetch:
         fetch_result = run_fetch(watchlists["combined"], args.output)
         if fetch_result["exitCode"] != 0:
+            alert_on_fetch(args, fetch_result, 0, previous_data_at)
             generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
             gex_result = {"exitCode": None, "stdout": "", "stderr": "", "command": None}
             if not args.skip_gex:
@@ -929,6 +948,7 @@ def main() -> int:
             return int(fetch_result["exitCode"])
 
     candidates = read_json(args.output, [])
+    alert_on_fetch(args, fetch_result, len(candidates), previous_data_at)
     generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
     gex_result = {"exitCode": None, "stdout": "", "stderr": "", "command": None}
     if not args.skip_gex:

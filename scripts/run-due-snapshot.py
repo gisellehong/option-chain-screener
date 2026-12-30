@@ -163,12 +163,14 @@ def due_soxl_gex_job(now_ny: datetime, grace_minutes: int) -> dict[str, str] | N
     return None
 
 
-def run_snapshot(session: str, send_telegram: bool, top: int, quotes_only: bool = False) -> int:
+def run_snapshot(session: str, send_telegram: bool, top: int, quotes_only: bool = False, fetch_alerts: bool = False) -> int:
     cmd = [sys.executable, "scripts/run-scheduled-snapshot.py", "--session", session, "--top", str(top)]
     if quotes_only:
         cmd.extend(["--skip-gex", "--skip-news"])
     if send_telegram:
         cmd.append("--send-telegram")
+    if fetch_alerts:
+        cmd.append("--fetch-alerts")
     print("Running:", " ".join(cmd))
     completed = subprocess.run(cmd, cwd=ROOT, check=False)
     return completed.returncode
@@ -226,7 +228,7 @@ def main() -> int:
             write_state(state)
             if job["type"] == "snapshot":
                 quotes_only = job["key"].startswith("quotes_")
-                exit_code = run_snapshot(job["session"], not args.no_telegram and not quotes_only, args.top, quotes_only)
+                exit_code = run_snapshot(job["session"], not args.no_telegram and not quotes_only, args.top, quotes_only, fetch_alerts=not args.no_telegram)
             else:
                 exit_code = run_gex_update(job["ticker"], not args.no_telegram)
             state[job["run_key"]] = "completed" if exit_code == 0 else f"failed:{exit_code}"
