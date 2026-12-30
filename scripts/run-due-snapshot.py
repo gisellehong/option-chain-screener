@@ -20,6 +20,8 @@ LOCK_PATH = STATE_DIR / "snapshot.lock"
 NY_TZ = ZoneInfo("America/New_York")
 GEX_RTH_INTERVAL_MINUTES = 30
 GEX_GTH_INTERVAL_MINUTES = 60
+# Set to True to resume the scheduled SOXL GEX fetch and its Telegram updates.
+SOXL_GEX_ENABLED = False
 SOXL_GEX_SCHEDULE = [
     {"session": "pre_market", "key": "soxl_gex_pre_market_0900", "time": clock_time(9, 0)},
     {"session": "rth", "key": "soxl_gex_rth_0930", "time": clock_time(9, 30)},
@@ -152,6 +154,8 @@ def due_gex_job(now_ny: datetime, grace_minutes: int) -> dict[str, str] | None:
 
 
 def due_soxl_gex_job(now_ny: datetime, grace_minutes: int) -> dict[str, str] | None:
+    if not SOXL_GEX_ENABLED:
+        return None
     if now_ny.weekday() >= 5:
         return None
     minutes_now = now_ny.hour * 60 + now_ny.minute

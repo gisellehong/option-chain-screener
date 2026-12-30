@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import {configs,scoreCandidates} from '../score-options.mjs';
 import {normalizeSheet,dateValue} from '../import-option-ledger.mjs';
 const config=configs.find(c=>c.id==='soxl_conservative_csp');
+test('SOXL CSP is the only retired strategy and the scoring entry point returns nothing for it',async()=>{
+ assert.deepEqual(configs.filter(c=>c.retired).map(c=>c.id),['soxl_conservative_csp']);
+ const {spawnSync}=await import('node:child_process');
+ const run=configId=>spawnSync('node',['scripts/score-options.mjs'],{cwd:new URL('../../',import.meta.url),input:JSON.stringify({configId,candidates:[base]}),encoding:'utf8'});
+ const retired=run('soxl_conservative_csp');assert.equal(retired.status,0);assert.equal(retired.stdout,'[]');
+ assert.equal(run('weekly_cash_secured_put').status,0);
+});
 const base={id:'safe',ticker:'SOXL',optionType:'put',expiration:'2026-09-18',dte:14,strike:70,underlyingPrice:100,bid:0.1,ask:0.11,delta:-0.05,openInterest:500,volume:100,expiryItmProbability:2,touchProbability:5,soxlFridayBucket:2,iv:70,ivPercentile:50};
 const score=(rows,showAll=false)=>scoreCandidates(config,config.scenarios[0].filters,rows,showAll);
 test('risk first accepts lower income without forcing 20% Mid annualized',()=>{

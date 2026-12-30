@@ -11,6 +11,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const input = JSON.parse(fs.readFileSync(0,'utf8'));
   const config = configs.find(c=>c.id===input.configId);
   if (!config) throw new Error('Unknown config');
+  // A retired strategy never produces new signals, whoever calls this.
+  if (config.retired) { process.stdout.write('[]'); process.exit(0); }
   const scenario=config.scenarios.find(s=>s.id===input.scenarioId)??config.scenarios[0];
   process.stdout.write(JSON.stringify(scoreCandidates(config,scenario.filters,input.candidates,false)));
 }

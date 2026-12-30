@@ -23,7 +23,7 @@ import trackingRaw from "./data/generated/tracking.json";
 import watchlistNewsRaw from "./data/generated/watchlistNews.json";
 import youtuberTradesRaw from "../data/youtuber-trades/trades.json";
 import youtuberLifecycleRaw from "../data/youtuber-trades/lifecycle.json";
-import { screenerConfigs } from "./data/screenerConfigs";
+import { DEFAULT_SCREENER_ID, screenerConfigs } from "./data/screenerConfigs";
 import { watchlistMetadata } from "./data/watchlistMetadata";
 import { getSoxlTrackerSummary, SoxlTracker } from "./features/SoxlTracker";
 import { compactNumber, formatCurrency, formatNumber, formatPercent } from "./lib/format";
@@ -1686,7 +1686,7 @@ function DashboardApp() {
   const [screenerPage, setScreenerPage] = useState("candidates");
   const [externalSource, setExternalSource] = useState("laok");
   const [activeView, setActiveView] = useState<DashboardView>("screener");
-  const [activeScreenerId, setActiveScreenerId] = useState<ScreenerId>("soxl_conservative_csp");
+  const [activeScreenerId, setActiveScreenerId] = useState<ScreenerId>(DEFAULT_SCREENER_ID);
   const [showAll, setShowAll] = useState(false);
   const realDataSource: DataSourceMode = realOptions.length > 0 ? "moomoo" : "mock";
   const [dataSource, setDataSource] = useState<DataSourceMode>(realDataSource);
@@ -1813,7 +1813,7 @@ function DashboardApp() {
       {activeView === "screener" && screenerPage === "research" && <Research tracking={tracking} />}
       {activeView === "screener" && screenerPage === "candidates" && (
         <section className="strategyTabs" aria-label="Screener strategies">
-          {[...screenerConfigs].sort((a,b)=>Number(b.id === "soxl_conservative_csp")-Number(a.id === "soxl_conservative_csp")).map((config) => (
+          {screenerConfigs.map((config) => (
           <button
             key={config.id}
             type="button"
@@ -1824,7 +1824,7 @@ function DashboardApp() {
             }}
           >
             <TrendingUp size={17} />
-            <span>{config.shortName}{config.id !== "soxl_conservative_csp" ? " · 舊版研究" : ""}</span>
+            <span>{config.shortName}</span>
           </button>
           ))}
         </section>

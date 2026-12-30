@@ -57,6 +57,9 @@ SCREENER_CONFIGS = {
     key: {"title": next(c["name"] for c in SHARED_CONFIGS if c["id"] == value)}
     for key, value in STRATEGY_IDS.items()
 }
+# Strategies marked "retired" in config/screeners.json keep their history but get no new signals or report section.
+RETIRED_CONFIG_IDS = {c["id"] for c in SHARED_CONFIGS if c.get("retired")}
+ACTIVE_STRATEGIES = tuple(key for key in ("soxl_csp", "leaps", "weekly_csp") if STRATEGY_IDS[key] not in RETIRED_CONFIG_IDS)
 
 
 
@@ -270,6 +273,11 @@ def scored_candidates(candidates: list[dict[str, Any]], strategy: str, allowed_t
     payload = {"configId": STRATEGY_IDS[strategy], "candidates": [row for row in candidates if row.get("ticker") in allowed_tickers]}
     result = subprocess.run(["node", str(ROOT / "scripts/score-options.mjs")], input=json.dumps(payload), text=True, capture_output=True, check=True)
     return json.loads(result.stdout)
+
+
+def score_active_strategies(candidates: list[dict[str, Any]], watchlists: dict[str, list[str]]) -> dict[str, list[dict[str, Any]]]:
+    allowed = {"leaps": watchlists["leaps"], "weekly_csp": watchlists["weekly_csp"], "soxl_csp": ["SOXL"]}
+    return {strategy: scored_candidates(candidates, strategy, allowed[strategy]) for strategy in ACTIVE_STRATEGIES}
 
 
 def parse_time(value: str) -> datetime:
@@ -518,11 +526,7 @@ def update_tracking(
             if not outcome.get("hit80At"):
                 outcome["status"] = "expired_no_80"
 
-    ranked_by_strategy = {
-        "leaps": scored_candidates(candidates, "leaps", watchlists["leaps"]),
-        "weekly_csp": scored_candidates(candidates, "weekly_csp", watchlists["weekly_csp"]),
-        "soxl_csp": scored_candidates(candidates, "soxl_csp", ["SOXL"]),
-    }
+    ranked_by_strategy = score_active_strategies(candidates, watchlists)
     for strategy, rows in ranked_by_strategy.items():
         for rank, row in enumerate(rows[:5] if strategy == "soxl_csp" else rows[:top], start=1):
             signal = compact_signal(row, strategy, session, generated_at, rank)
@@ -653,11 +657,7 @@ def build_report(
     candidates: list[dict[str, Any]],
     top: int,
 ) -> str:
-    scored_by_strategy = {
-        "leaps": scored_candidates(candidates, "leaps", watchlists["leaps"]),
-        "weekly_csp": scored_candidates(candidates, "weekly_csp", watchlists["weekly_csp"]),
-        "soxl_csp": scored_candidates(candidates, "soxl_csp", ["SOXL"]),
-    }
+    scored_by_strategy = score_active_strategies(candidates, watchlists)
     total_matches = sum(len(rows) for rows in scored_by_strategy.values())
     dashboard_url = os.getenv("DASHBOARD_URL", "").strip()
     lines = [
@@ -669,7 +669,7 @@ def build_report(
         lines.append(f"Dashboard: {dashboard_url}")
     lines.append("")
 
-    for strategy in ("soxl_csp", "leaps", "weekly_csp"):
+    for strategy in ACTIVE_STRATEGIES:
         rows = scored_by_strategy[strategy]
         lines.append(f"*{SCREENER_CONFIGS[strategy]['title']}*")
         if not rows:
@@ -731,7 +731,6 @@ def publish_generated_data(session: str, generated_at: str) -> dict[str, Any]:
         "src/data/generated/tracking.json",
         "src/data/generated/laokComparison.json",
         "src/data/generated/gex.json",
-        "src/data/generated/gex-SOXL.json",
         "src/data/generated/watchlistNews.json",
     ]
     lifecycle_paths = [

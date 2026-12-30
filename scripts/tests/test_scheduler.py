@@ -77,3 +77,40 @@ class QuarterHourTests(unittest.TestCase):
             job=due.due_job(datetime(2026,9,11,minute//60,minute%60,tzinfo=due.NY_TZ),10)
             self.assertIsNotNone(job)
         self.assertEqual(due.due_job(datetime(2026,9,11,16,0,tzinfo=due.NY_TZ),10)['session'],'close')
+
+class RetiredStrategyTests(unittest.TestCase):
+    def test_retired_strategy_gets_no_new_signals_or_report_but_history_is_kept(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+        self.assertEqual(snapshot.ACTIVE_STRATEGIES, ('leaps', 'weekly_csp'))
+        old = SignalTests().signal()
+        watchlists = {'leaps': [], 'weekly_csp': ['SOXL'], 'combined': ['SOXL']}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'tracking.json'
+            path.write_text(json.dumps({'schemaVersion': 1, 'signals': [old]}))
+            with patch.object(snapshot, 'TRACKING_PATH', path), \
+                    patch.object(snapshot, 'scored_candidates', return_value=[]) as scored:
+                result = snapshot.update_tracking('2026-12-30T22:00:00+08:00', 'pre_market', watchlists, [], 3)
+                report = snapshot.build_report('pre_market', '2026-12-30T22:00:00+08:00', watchlists, [], 3)
+        self.assertNotIn('soxl_csp', [call.args[1] for call in scored.call_args_list])
+        self.assertEqual([s['id'] for s in result['signals']], [old['id']])
+        self.assertNotIn('SOXL', report)
+        self.assertIn('Weekly CSP', report)
+
+
+class GexScheduleTests(unittest.TestCase):
+    def test_spx_gex_stays_due_and_soxl_gex_is_off_but_reversible(self):
+        from datetime import datetime
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location('due_gex', Path(__file__).parents[1] / 'run-due-snapshot.py')
+        due = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(due)
+        for item in due.SOXL_GEX_SCHEDULE:
+            now = datetime.combine(datetime(2026, 12, 30), item['time'], tzinfo=due.NY_TZ)
+            self.assertEqual(due.due_gex_job(now, 10)['ticker'], 'SPX')
+            self.assertIsNone(due.due_soxl_gex_job(now, 10))
+            with patch.object(due, 'SOXL_GEX_ENABLED', True):
+                self.assertEqual(due.due_soxl_gex_job(now, 10)['key'], item['key'])
+        overnight = datetime(2026, 12, 30, 3, 0, tzinfo=due.NY_TZ)
+        self.assertEqual(due.due_gex_job(overnight, 10)['key'], 'spx_gex_gth_0300')

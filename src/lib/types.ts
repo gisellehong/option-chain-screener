@@ -44,6 +44,8 @@ export interface ScreenerScenario {
 
 export interface ScreenerConfig {
   id: ScreenerId;
+  /** Kept for history and LaoK comparison; hidden from screeners, new signals and reports. */
+  retired?: boolean;
   version: string;
   name: string;
   shortName: string;

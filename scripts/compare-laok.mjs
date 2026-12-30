@@ -6,7 +6,9 @@ import {configs, scoreCandidates} from './score-options.mjs';
 import {readData, readDataSync, writeDataSync, sourceDigest, legacyName, resolveDataPath} from './opend-storage.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-const CONFIG = configs.find(c => c.id === 'soxl_conservative_csp');
+// The retired flag only hides the strategy from screeners and reports. Leave it out here
+// so decision hashes keep matching the ones already frozen.
+const {retired: _retired, ...CONFIG} = configs.find(c => c.id === 'soxl_conservative_csp');
 const SCORING = fs.readFileSync(path.join(ROOT, 'src/lib/scoring.ts'), 'utf8');
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const HASH = sha(JSON.stringify(CONFIG) + SCORING);
