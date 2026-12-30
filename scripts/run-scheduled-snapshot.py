@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch_alert
+import publish_scope
 from opend_storage import read_document, write_document
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -727,19 +728,13 @@ def run_git(args: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[st
 
 
 def publish_generated_data(session: str, generated_at: str) -> dict[str, Any]:
+    # Option data goes through publish_scope, never as a copy of the local files.
+    # The Lao K comparison and the SOXL trade log are not refreshed from here.
     copied_paths = [
-        "src/data/generated/realOptions.parquet",
-        "src/data/generated/realOptions.meta.parquet",
-        "src/data/generated/tracking.json",
-        "src/data/generated/laokComparison.json",
         "src/data/generated/gex.json",
         "src/data/generated/watchlistNews.json",
     ]
-    lifecycle_paths = [
-        str(YOUTUBER_LIFECYCLE_PATH.relative_to(ROOT)),
-        str(SOXL_LIFECYCLE_PATH.relative_to(ROOT)),
-    ]
-    paths = [*copied_paths, *lifecycle_paths]
+    paths = [*copied_paths, *publish_scope.PUBLISHED_FILES, str(YOUTUBER_LIFECYCLE_PATH.relative_to(ROOT))]
     target_branch = os.getenv("GITHUB_PUBLISH_BRANCH", "main").strip() or "main"
     fetch = run_git(["fetch", "origin", target_branch])
     if fetch.returncode != 0:
@@ -758,12 +753,12 @@ def publish_generated_data(session: str, generated_at: str) -> dict[str, Any]:
             }
         worktree_added = True
 
-        # The data-only publisher must not send Parquet files to an older
-        # deployed application that still imports realOptions.json.
-        deployed_app = publish_root / 'src/App.tsx'
-        if not deployed_app.exists() or 'virtual:opend-options' not in deployed_app.read_text():
+        # The data-only publisher must not send data to an older deployed
+        # application that does not read src/data/published.
+        build_config = publish_root / 'vite.config.ts'
+        if not build_config.exists() or str(publish_scope.PUBLISHED_DIR) not in build_config.read_text():
             return {'enabled': True, 'published': False, 'commit': None,
-                    'error': 'Deploy the Parquet reader code before publishing Parquet data.'}
+                    'error': 'Deploy the code that reads src/data/published before publishing data.'}
         # Node resolves packages relative to the isolated checkout, not cwd.
         (publish_root / 'node_modules').symlink_to(ROOT / 'node_modules', target_is_directory=True)
 
@@ -780,6 +775,14 @@ def publish_generated_data(session: str, generated_at: str) -> dict[str, Any]:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
 
+        counts = publish_scope.write_published(
+            publish_root,
+            read_document(REAL_OPTIONS_PATH),
+            read_document(META_PATH),
+            read_json(TRACKING_PATH, tracking_seed()),
+            publish_scope.PublicScope.load(ROOT),
+        )
+
         snapshot_source = ROOT / "data/snapshots"
         snapshot_destination = publish_root / "data/snapshots"
         if not snapshot_source.exists():
@@ -791,21 +794,20 @@ def publish_generated_data(session: str, generated_at: str) -> dict[str, Any]:
             }
         snapshot_destination.symlink_to(snapshot_source, target_is_directory=True)
 
-        for script_path in (YOUTUBER_LIFECYCLE_SCRIPT, SOXL_LIFECYCLE_SCRIPT):
-            lifecycle = subprocess.run(
-                ["node", str(script_path.relative_to(ROOT))],
-                cwd=publish_root,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            if lifecycle.returncode != 0:
-                return {
-                    "enabled": True,
-                    "published": False,
-                    "error": lifecycle.stderr.strip() or lifecycle.stdout.strip(),
-                    "commit": None,
-                }
+        lifecycle = subprocess.run(
+            ["node", str(YOUTUBER_LIFECYCLE_SCRIPT.relative_to(ROOT))],
+            cwd=publish_root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if lifecycle.returncode != 0:
+            return {
+                "enabled": True,
+                "published": False,
+                "error": lifecycle.stderr.strip() or lifecycle.stdout.strip(),
+                "commit": None,
+            }
 
         status = run_git(["status", "--porcelain", "--", *paths], cwd=publish_root)
         if status.returncode != 0:
@@ -849,6 +851,7 @@ def publish_generated_data(session: str, generated_at: str) -> dict[str, Any]:
             "enabled": True,
             "published": True,
             "error": None,
+            "contracts": counts,
             "commit": commit_id.stdout.strip() if commit_id.returncode == 0 else None,
             "targetBranch": target_branch,
             "stdout": push.stdout.strip(),

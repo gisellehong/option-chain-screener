@@ -13,6 +13,7 @@
     "fetch:gex": "node scripts/run-opend-python.mjs scripts/fetch-gex-data.py",
     "gex:update": "node scripts/run-opend-python.mjs scripts/run-gex-update.py",
     "fetch:moomoo": "node scripts/run-opend-python.mjs scripts/fetch-moomoo-data.py",
+    "publish:data": "node scripts/run-opend-python.mjs scripts/publish_scope.py",
     "snapshot": "node scripts/run-opend-python.mjs scripts/run-scheduled-snapshot.py",
     "report:telegram": "node scripts/run-opend-python.mjs scripts/run-scheduled-snapshot.py --skip-fetch --send-telegram",
     "scheduler:run-due": "node scripts/run-opend-python.mjs scripts/run-due-snapshot.py",

@@ -31,6 +31,10 @@ SNAPSHOT_BATCH_SIZE = 400
 SOXL_CONSERVATIVE_MAX_DTE = 42
 SOXL_CONSERVATIVE_EXPIRATIONS = 6
 SOXL_HISTORY_LOOKBACK_YEARS = 8
+WEEKLY_DTE = (1, 10)
+LEAPS_DTE = (365, 900)
+SCREENER_CALL_STRIKE_RANGE = (0.45, 0.90)
+SCREENER_PUT_STRIKE_RANGE = (0.65, 1.0)
 COMPARISON_MAX_DTE = 63
 COMPARISON_STRIKE_RANGE = (0.40, 1.10)
 # Calls collected for tickers in the watchlists' "covered_call" list: every listed
@@ -55,10 +59,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--host", default=os.getenv("MOOMOO_OPEND_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("MOOMOO_OPEND_PORT", "11111")))
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_PATH)
-    parser.add_argument("--weekly-min-dte", type=int, default=1)
-    parser.add_argument("--weekly-max-dte", type=int, default=10)
-    parser.add_argument("--leaps-min-dte", type=int, default=365)
-    parser.add_argument("--leaps-max-dte", type=int, default=900)
+    parser.add_argument("--weekly-min-dte", type=int, default=WEEKLY_DTE[0])
+    parser.add_argument("--weekly-max-dte", type=int, default=WEEKLY_DTE[1])
+    parser.add_argument("--leaps-min-dte", type=int, default=LEAPS_DTE[0])
+    parser.add_argument("--leaps-max-dte", type=int, default=LEAPS_DTE[1])
     parser.add_argument("--max-expirations-per-ticker", type=int, default=24)
     parser.add_argument(
         "--tracked-trades",
@@ -470,15 +474,16 @@ def collect_chain_codes(
             if (expiration, opt_type, round(strike, 4)) in tracked_keys:
                 option_codes.add(str(option_code))
                 continue
-            if opt_type == "call" and (call_expirations is None or expiration in call_expirations) and underlying_price * 0.45 <= strike <= underlying_price * 0.9:
+            if opt_type == "call" and (call_expirations is None or expiration in call_expirations) and underlying_price * SCREENER_CALL_STRIKE_RANGE[0] <= strike <= underlying_price * SCREENER_CALL_STRIKE_RANGE[1]:
                 option_codes.add(str(option_code))
             otm_call_floor, otm_call_ceiling = COVERED_CALL_STRIKE_RANGE
             if opt_type == "call" and expiration in (otm_call_expirations or set()) and underlying_price * otm_call_floor <= strike <= underlying_price * otm_call_ceiling:
                 option_codes.add(str(option_code))
             if opt_type == "put" and put_expirations is not None and expiration not in put_expirations:
                 continue
-            put_floor = 0.55 if expiration in (conservative_expirations or set()) else 0.65
-            put_ceiling = 1.0
+            put_floor, put_ceiling = SCREENER_PUT_STRIKE_RANGE
+            if expiration in (conservative_expirations or set()):
+                put_floor = 0.55
             if expiration in (comparison_expirations or set()):
                 put_floor, put_ceiling = COMPARISON_STRIKE_RANGE
             if put_scope:
@@ -618,6 +623,10 @@ def fetch_ticker_candidates(
         for candidate in (map_snapshot(row, underlying) for row in option_snapshots.values())
         if candidate is not None
     ]
+    # When OpenD returned these quotes. Its own update_time is the contract's last trade, not the Bid/Ask time.
+    quoted_at = datetime.now(NEW_YORK_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    for candidate in candidates:
+        candidate["quoteTimeEt"] = quoted_at
     requested = set(option_codes)
     mapped = {r['id'] for r in candidates}
     for entry in audit:

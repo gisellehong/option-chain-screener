@@ -19,7 +19,7 @@ import { Research } from "./features/Research";
 import { mockOptions } from "./data/mockOptions";
 import realOptionsRaw from "virtual:opend-options";
 import realOptionsMetaRaw from "virtual:opend-meta";
-import trackingRaw from "./data/generated/tracking.json";
+import trackingRaw from "virtual:tracking";
 import watchlistNewsRaw from "./data/generated/watchlistNews.json";
 import youtuberTradesRaw from "../data/youtuber-trades/trades.json";
 import youtuberLifecycleRaw from "../data/youtuber-trades/lifecycle.json";
@@ -46,11 +46,9 @@ const realOptionsMeta = realOptionsMetaRaw as {
   generatedAt: string | null;
   session: string;
   candidateCount: number;
-  reportPath: string | null;
   telegram?: {
     enabled: boolean;
     sent: boolean;
-    error: string | null;
   };
 };
 const tracking = trackingRaw as unknown as TrackingData;
