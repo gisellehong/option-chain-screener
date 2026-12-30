@@ -1,8 +1,28 @@
 # 股票選擇權交易工作台 · Stock Options Trading Desk
 
+### SPX／SPXW 本機資料收集
+
+`scripts/fetch-spx-options.py` 使用 `config/spx-options.json`，保存 0–45 日曆天到期、
+履約價為 SPX 指數參考價格的 40%–110% 的 SPX／SPXW Put 買賣報價。
+履約價範圍內的全部掛牌到期日均取得報價，不設 Delta 保存限制；缺失 Delta 保留為 null，不合法 bid/ask 不加入可用報價，
+旁附 coverage 計數。合約定義於美東上午／下午快取，報價每輪重新取得。
+保留 AM／PM 結算類型、來源 update_time 與請求／接收時間；API 成功不表示報價即時。
+OpenD 不支援 SPX 指數 snapshot；履約價篩選改用 Yahoo Finance `^GSPC` 最新可用 5 分鐘 close，保留來源、價格時間、延遲標示與原始回應 Parquet。正常時段 10:00 ET 後參考價格逾 30 分鐘則停止當輪 index 收集並回報錯誤；不使用 SPY 換算補值。
+
+手動執行（使用本機已安裝 moomoo SDK 的 Python）：
+
+```bash
+/Library/Developer/CommandLineTools/usr/bin/python3 scripts/fetch-spx-options.py
+```
+
+資料使用 Zstandard Parquet，最新檔為 `data/spx-options/latest.parquet`，歷史快照為
+`data/spx-options/snapshots/YYYY-MM-DD/`；均只保留本機、不進公開 bundle。
+已接入既有 LaunchAgent 每輪成功股票行情抓取後的收集流程；index 收集錯誤獨立記錄於 metadata 的 fetch.indexOptions，不覆蓋既有成功的股票資料。
+LABU 已實測可取得 Put chain、合約報價及 5 分鐘歷史 K 線，但尚未加入自動下載。
+
 新版以三個區塊組織：
 
-1. **Screener**：預設 SOXL 保守 CSP；比較履約價、風險與 Bid 收益，含口數／完整接股現金檢查。LEAPS、Weekly CSP 保留為舊版研究。
+1. **Screener**：預設 Weekly CSP，另有 LEAPS；含口數／完整接股現金檢查。SOXL 保守 CSP 已於 2026-12-30 停用。
 2. **第三方 Tracker**：LaoK Wiki 每日推薦 × Screener 比對，以及 AAG，保留訊號來源，不混入個人實現損益。
 3. **自己的 P&L**：股票／ETF 選擇權私人帳本，按帳戶、標的與狀態檢視；Patrick GMP 無來源時保持待資料。
 
@@ -10,7 +30,11 @@ ES futures options、2025 ES 績效、Leo 研究不在本版範圍。
 
 ## 規則與證據
 
-預設集中於 `config/screeners.json`；前端與 Python 排程都使用 `src/lib/scoring.ts`，經 `scripts/score-options.mjs` 共用計算。UI 自訂門檻只留在當次 session。SOXL 預設 Risk first v1 與舊版老 K Reference 假說分列；9 月新截圖已出現 ITM >5%、Mid 年化 <20% 等例外，Reference 不代表老 K 現行完整規則。v1 尚需前推驗證，不能把低 Delta 或歷史 ITM 比例解讀為保證不被指派。
+預設集中於 `config/screeners.json`；前端與 Python 排程都使用 `src/lib/scoring.ts`，經 `scripts/score-options.mjs` 共用計算。UI 自訂門檻只留在當次 session。
+
+策略可在該檔以 `"retired": true` 停用：Screener 選單、新追蹤訊號與 Telegram／Markdown 報告都不再出現，歷史紀錄與老 K 比對仍保留；移除該欄位即可恢復。SOXL 保守 CSP（`soxl_conservative_csp`）目前為停用。
+
+以下為停用前的 SOXL 規則，仍供老 K 比對使用：Risk first v1 與舊版老 K Reference 假說分列；9 月新截圖已出現 ITM >5%、Mid 年化 <20% 等例外，Reference 不代表老 K 現行完整規則。v1 尚需前推驗證，不能把低 Delta 或歷史 ITM 比例解讀為保證不被指派。
 
 完整分支盤點、整合處置與資料口徑見 [整合紀錄](analysis/dashboard-restructure-2026-09-07.md)。
 
@@ -36,7 +60,7 @@ npm run validate:lao-k
 npm run build
 ```
 
-老 K 驗證腳本是 Reference 歷史推薦重現，不是 v1 勝率。SOXL v1 排程採同紐約交易日／版本／合約去重與 Bid → Ask 達標觀察；舊策略保持 Mid 假設。
+老 K 驗證腳本是 Reference 歷史推薦重現，不是 v1 勝率。SOXL v1（已停用）的歷史訊號採同紐約交易日／版本／合約去重與 Bid → Ask 達標觀察；Weekly CSP 與 LEAPS 使用 Mid 假設。
 
 ## Local Commands
 
@@ -54,14 +78,14 @@ npm run report:telegram -- --session pre_market
 
 ## GitHub Pages
 
-This app can be deployed as a static GitHub Pages site. The deployed page shows the latest committed `src/data/generated/realOptions.json`; GitHub Pages does not call moomoo OpenD directly.
+This app can be deployed as a static GitHub Pages site. The online build reads only the filtered files in `src/data/published/`; the local dev server prefers the full local files in `src/data/generated/`. GitHub Pages does not call moomoo OpenD directly.
 
 Deployment flow:
 
 ```bash
-npm run fetch:moomoo -- AAPL AMD NVDA TSLA MSFT SMH
+npm run publish:data
 npm run build
-git add src/data/generated/realOptions.json src/data/generated/realOptions.meta.json
+git add src/data/published
 git commit -m "Update moomoo screener data"
 git push origin main
 ```
@@ -77,15 +101,15 @@ GITHUB_PUBLISH_BRANCH=main
 
 When enabled, successful non-`--skip-fetch` snapshot runs will commit and push only:
 
-- `src/data/generated/realOptions.json`
-- `src/data/generated/realOptions.meta.json`
-- `src/data/generated/tracking.json`
-- `src/data/generated/laokComparison.json`
+- `src/data/published/` (`realOptions.parquet`, `meta.json`, `tracking.json`)
 - `src/data/generated/gex.json`
-- `src/data/generated/gex-SOXL.json`
 - `src/data/generated/watchlistNews.json`
 - `data/youtuber-trades/lifecycle.json`
-- `data/soxl-trades/lifecycle.json`
+
+`scripts/publish_scope.py` builds `src/data/published/`. A contract is published only when public settings explain it:
+the configured ranges, an AAG trade or a Lao K reference. Contracts quoted for the private ledger stay local, and so do
+the Telegram response, file paths and command output of each run. The full option data and `tracking.json` in
+`src/data/generated/` are ignored by Git. The Lao K comparison is published by its own daily update.
 
 Publishing uses an isolated temporary worktree based on `GITHUB_PUBLISH_BRANCH`
 (default: `main`). Lifecycle files are rebuilt inside that worktree from the canonical
@@ -97,7 +121,7 @@ GitHub Actions then rebuilds and redeploys the GitHub Pages dashboard. Other loc
 
 ## Moomoo OpenD Data Source
 
-moomoo API 需要先啟動並登入 OpenD gateway；它不是單純 REST API。資料流程會用 Python SDK 連到 OpenD，批量抓取 option chain，再用 market snapshot 補 bid/ask、Greeks、IV、OI、volume 和 underlying price，最後寫入 `src/data/generated/realOptions.json`。
+moomoo API 需要先啟動並登入 OpenD gateway；它不是單純 REST API。資料流程會用 Python SDK 連到 OpenD，批量抓取 option chain，再用 market snapshot 補 bid/ask、Greeks、IV、OI、volume 和 underlying price，最後寫入 `src/data/generated/realOptions.parquet`。所有成功 OpenD API 回傳的原始欄位另存本機 `data/opend-raw/` Parquet，包含無效報價，不以篩選結果代替原始資料。
 
 首次使用：
 
@@ -118,10 +142,15 @@ Watchlists live in `config/watchlists.json` and are split by strategy:
 
 - `leaps`: long-term deep ITM call universe.
 - `weekly_csp`: short-dated cash-secured put universe.
+- `covered_call`: call data only (currently SOXL): every listed expiration within 63 DTE at 95%–175% of the underlying price. Shown on the dashboard's Covered call page, but not scored or reported. Tune with `COVERED_CALL_*` in `scripts/fetch-moomoo-data.py`.
+
+The dashboard screeners and Watchlist page read the same lists. Other tickers can still be collected for the Lao K
+comparison or for tracked open contracts; they do not appear as screener matches.
 
 SPX GEX data is refreshed from InsiderFinance during scheduled snapshots and written to
 `src/data/generated/gex.json`, with timestamped local archives under `data/gex/`.
-SOXL GEX data is written to `src/data/generated/gex-SOXL.json`.
+Scheduled SOXL GEX updates have been off since 2026-12-30; existing archives are kept. To resume them, set
+`SOXL_GEX_ENABLED = True` in `scripts/run-due-snapshot.py`. A manual run still writes `src/data/generated/gex-SOXL.json`.
 You can refresh them manually:
 
 ```bash
@@ -143,13 +172,12 @@ The snapshot runner:
 
 - Reads the combined watchlist.
 - Calls the moomoo fetcher unless `--skip-fetch` is passed.
-- Updates `src/data/generated/realOptions.json`.
-- Writes `src/data/generated/realOptions.meta.json` for the Dashboard.
+- Updates `src/data/generated/realOptions.parquet`.
+- Writes `src/data/generated/realOptions.meta.parquet` for the Dashboard.
 - Updates `src/data/generated/tracking.json` with compact screener signals and outcomes.
 - Refreshes `src/data/generated/gex.json` from InsiderFinance unless `--skip-gex` is passed.
 - Refreshes `src/data/generated/watchlistNews.json` from English Yahoo Finance RSS unless `--skip-news` is passed.
 - Sends SPX GEX Telegram updates from the scheduler every 30 minutes during regular trading hours and every 60 minutes during SPX's near-24x5 week.
-- Sends SOXL GEX Telegram updates at 09:00 ET, every 30 minutes from 09:30 through 15:30 ET, and once at 16:00 ET.
 - Archives a local snapshot under `data/snapshots/`.
 - Writes a Markdown session report under `data/reports/`.
 
@@ -222,7 +250,7 @@ Each scheduled snapshot records the top ranked matched contracts as compact sign
 
 - Weekly CSP outcome tracks whether the contract can be bought back at or below 20% of entry credit, which marks 80% premium capture within the next five days.
 - LEAPS outcome tracks mark-to-market option return, underlying return, relative return, delta drift, and IV change.
-- Full raw option-chain archives remain local under `data/snapshots/`; the publishable dashboard reads only the compact generated tracking file.
+- Full raw option-chain archives remain local under `data/snapshots/`; the online dashboard reads a compact copy of the tracking file.
 
 目前 moomoo fetcher 會：
 
@@ -280,3 +308,27 @@ Fine-tuning 先區分模仿（selection fidelity）與改善（risk-adjusted out
 合約定義快取於本機 `data/option-inventory/`，每個紐約交易日期首次抓取與中午 12:00 後首次抓取更新。行情每次重新請求，正常交易時段每 15 分鐘排程一次；新增的 15／45 分觀察不發 Telegram，也不追加新聞／GEX 更新。排程仍依賴本機在線、OpenD 登入及現有工作鎖，15 分鐘是目標頻率，並非資料完整性的保證。
 
 每次抓取輸出 `.coverage.json` 本機旁檔，記錄合約清單、請求／回傳／可用數量及耗時，並隨成功快照封存。每日比對區分未納入抓取、已請求未回傳、合約清單未列出、報價或必要欄位不完整、缺模型欄位。歷史快照沒有 audit 時保留原因未知，不以今日行情補寫歷史。不把 API 成功當成報價時間新鮮的保證。
+
+### OpenD Parquet 儲存與無損移轉（2026-10-06）
+
+OpenD 下載資料、合約清單快取、coverage、行情 metadata、歷史快照，以及老 K 的行情比較快取，全部使用 `.parquet`，不保留原始 JSON／JSON.gz。設定、交易帳本、凍結策略決策與非 OpenD 的新聞／GEX／衍生報告保持各自格式。
+
+`opend_storage.py` 使用 Zstandard 壓縮；每筆包含原生可查詢的純量欄位與 `__opend_json` 完整還原欄位，首列保存文件結構及 metadata（首列投影欄位為 null，SQL 分析時應排除）。完整還原欄位保留巢狀資料、缺失鍵、null、整數／浮點數、負零與 OpenD 的 NaN；不只把 JSON 存成單一不可查詢的 blob。
+
+`migrate-opend-parquet.py` 逐檔寫入、讀回並比對完整結構／類型／值，通過後才刪除來源；原始檔 SHA-256 保存在 Parquet metadata，用於維持既有凍結決策的來源驗證。移轉 manifest 保存在本機 `data/parquet-migration/`。新檔採暫存檔驗證後原子替換。
+
+前端透過 Vite virtual module 直接讀取 Parquet 並產生瀏覽器模組，不另存行情 JSON。Node 歷史分析讀取 Parquet，舊 `.json` 來源路徑自動解析至 `.parquet`。資料自動發布會檢查遠端應用已具備 Parquet reader，避免送到仍讀 JSON 的舊版應用；程式尚未部署時暫緩資料發布。
+
+Python 相依套件：`scripts/requirements-opend.txt`。`OPEND_PYTHON` 可指定執行器；macOS 預設使用已安裝 moomoo SDK 的 CommandLineTools Python。
+
+下載排除清單在 `config/watchlists.json` 的 `excluded`：AAPL、ASX、BRK.B、CRCL、INTC、SMH、SMR。排除規則在所有合約／比較／私人追蹤標的合併後套用，避免再次加入；既有歷史資料完整保留。
+
+### SPY／SPX／SPXW Put 收集範圍（2026-10-06 更新）
+
+SPY 的 Put 範圍由 `config/put-collection.json` 控制：所有 0–45 DTE 掛牌到期日、履約價為當輪 SPY OpenD 價格的 40%–110%，不受一般 24 個到期日上限限制；不設 Delta 保存門檻。原有 Call 收集範圍保留，SPY 長期 Put 只在追蹤合約需要時額外收集。SPX／SPXW 同樣 0–45 DTE、40%–110%（Yahoo SPX 指數參考價格），保存可用報價，不設 Delta 保存限制。
+
+SOXL 維持 0–63 DTE Put、40%–110% 股價，另收集 0–63 DTE Call、95%–175% 股價與追蹤合約；2026-12-30 起不再收集 365–900 DTE 長期合約。全部資料仍使用 Parquet。
+
+### 行情累積保存（2026-10-06）
+
+Latest 檔案每輪更新；歷史行情無自動到期刪除。股票／ETF 在更新 latest 前，先將完整整輪 candidates 與 coverage 寫入 `data/opend-raw/日期/收集時間/collected.parquet`；排程另存 `data/snapshots/`。SPX／SPXW 先存 `data/spx-options/snapshots/` 再更新 latest；全部成功 API 回應（含無效 bid/ask）另存 `data/spx-options/raw/日期/收集時間/序號-API名稱.parquet`。所有檔案均在本機，以 Parquet 保存並讀回驗證。
