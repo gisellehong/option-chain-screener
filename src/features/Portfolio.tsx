@@ -1,3 +1,4 @@
+import {privateSite} from '../lib/privateSite';
 import {createContext, useContext, useEffect, useMemo, useState, type ReactNode} from 'react';
 import type {OptionCandidate, ScoredCandidate} from '../lib/types';
 import {formatCurrency, formatNumber} from '../lib/format';
@@ -25,7 +26,7 @@ export function LedgerProvider({children}:{children:ReactNode}){
  const [ledger,setLedger]=useState<Ledger|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
  useEffect(()=>{let live=true;async function read(){
   try {const saved=localStorage.getItem(storageKey);if(saved&&live)setLedger(validateLedger(JSON.parse(saved)));}catch{if(live)setError('本機已儲存帳本無法讀取，請重新匯入。');}
-  if(['localhost','127.0.0.1'].includes(location.hostname))try{
+  if(privateSite)try{
    const r=await fetch('/api/private-ledger',{cache:'no-store'});if(r.ok){const data=validateLedger(await r.json());if(live)setLedger(current=>!current||Date.parse(data.importedAt)>=Date.parse(current.importedAt)?data:current);}
   }catch{if(live)setError('本機資料來源暫時無法讀取。');}
   if(live)setLoading(false);

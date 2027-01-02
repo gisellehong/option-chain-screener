@@ -180,6 +180,26 @@ def run_snapshot(session: str, send_telegram: bool, top: int, quotes_only: bool 
     return completed.returncode
 
 
+def run_paper_trading() -> None:
+    """Paper trading reads the same OpenD. Its errors show on its own page and never fail the snapshot."""
+    cmd = [sys.executable, "scripts/paper_trading.py", "tick"]
+    print("Running:", " ".join(cmd))
+    try:
+        subprocess.run(cmd, cwd=ROOT, check=False, timeout=900)
+    except subprocess.TimeoutExpired:
+        print("Paper trading tick timed out after 15 minutes")
+
+
+def build_private_site() -> None:
+    """Refresh the private website's data. Only the computer that hosts it has this settings file."""
+    if not (ROOT / "data/private/web.json").exists():
+        return
+    try:
+        subprocess.run(["npm", "run", "--silent", "private:build"], cwd=ROOT, check=False, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"Private site build failed: {exc}")
+
+
 def run_gex_update(ticker: str, send_telegram: bool) -> int:
     cmd = [sys.executable, "scripts/run-gex-update.py", ticker]
     if send_telegram:
@@ -239,6 +259,10 @@ def main() -> int:
             write_state(state)
             if exit_code != 0:
                 final_exit_code = exit_code
+            if job["type"] == "snapshot" and job["session"] != "pre_market" and not args.force_session:
+                run_paper_trading()
+        if not args.force_session:
+            build_private_site()
         return final_exit_code
     finally:
         release_lock()

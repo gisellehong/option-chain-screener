@@ -16,6 +16,8 @@ import {
 import { Portfolio, TradeRisk, LedgerProvider } from "./features/Portfolio";
 import { CoveredCalls } from "./features/CoveredCalls";
 import { Research } from "./features/Research";
+import { PaperTrading } from "./features/PaperTrading";
+import { privateSite } from "./lib/privateSite";
 import { mockOptions } from "./data/mockOptions";
 import realOptionsRaw from "virtual:opend-options";
 import realOptionsMetaRaw from "virtual:opend-meta";
@@ -64,7 +66,7 @@ const watchlistNews = watchlistNewsRaw as {
   byTicker: Record<string, WatchlistNewsItem[]>;
   errors: Record<string, string>;
 };
-type DashboardView = "screener" | "external" | "pnl";
+type DashboardView = "screener" | "paper" | "external" | "pnl";
 
 type TradeValidationStatus = "supported" | "plausible" | "questionable" | "unsupported" | "screenshot_only";
 
@@ -1659,6 +1661,7 @@ function DashboardApp() {
       <section className="viewTabs" aria-label="Dashboard views">
         {[
           { id: "screener", label: "選單 Screener", icon: Filter },
+          ...(privateSite ? [{ id: "paper", label: "模擬交易 Paper trading", icon: CheckCircle2 }] : []),
           { id: "external", label: "第三方 Tracker", icon: ClipboardList },
           { id: "pnl", label: "自己的損益 P&L", icon: BarChart3 },
         ].map((view) => {
@@ -1678,6 +1681,7 @@ function DashboardApp() {
       </section>
 
       {activeView === "screener" && <div className="subnav" aria-label="Screener sections">{[["candidates","履約價候選 Candidates"],["calls","SOXL 賣 Call Covered call"],["watchlist","觀察清單 Watchlist"],["research","策略驗證 Research"]].map(([id,label])=><button key={id} className={screenerPage===id?"active":""} onClick={()=>setScreenerPage(id)}>{label}</button>)}</div>}
+      {privateSite && activeView === "paper" && <PaperTrading />}
       {activeView === "external" && <><p className="notice externalNotice">AAG 第三方紀錄 · 來源更新 {youtuberTrades.updatedAt.slice(0,10)}。來源揭露可能不完整；權利金與推定到期結果不視為自有實現損益。</p><YouTuberTracker tradesData={youtuberTrades} generatedAt={realOptionsMeta.generatedAt} /></>}
       {activeView === "pnl" && <Portfolio quotes={realOptions} quoteAt={realOptionsMeta.generatedAt} />}
       {activeView === "screener" && screenerPage === "watchlist" && <Watchlist dataSet={dataSet} generatedAt={realOptionsMeta.generatedAt} />}

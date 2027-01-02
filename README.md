@@ -51,6 +51,35 @@ npm run dev
 
 帳本保留 Sheet Closed Profit、券商核對差額、轉倉群組與來源列。未實現僅包含有精確合約報價的部位，CC 不含正股腿。帳戶淨值 NLV 與股票選擇權損益不同，這裡不混算。
 
+## 模擬交易 Paper trading（只在私人網站）
+
+公開網站沒有這一頁。帳戶、持股、委託與紀錄都在 Git 忽略的 `data/private/paper/`
+（`state.json`、`settings.json`、`journal.csv`、`iv_history.csv`）。程式只讀 moomoo 行情，不會開啟交易連線。
+
+- **自動駕駛**：交易日 09:45 ET 那輪行情抓完後掃描，依 EV／最大虧損由高到低自動送出模擬委託；每筆送出前重抓報價、重跑全部規則。一天最多 2 筆，一檔只開一組（covered call 除外）。頁面可關閉，關閉後改為逐筆核准；出場規則照常執行。
+- **規則**：數值在 `config/paper-trading.json`，算式在 `scripts/paper_rules.py`，每條規則的測試在 `scripts/tests/test_paper_rules.py`。改數值只要改設定檔；改算式要同步改測試。
+- **成交假設**：限價為核准當下的中間價，之後某輪中間價達到限價才算成交，當天收盤未成交就失效。止盈以中間價平倉；停損與到期前 7 天以較差一側平倉。另記一組全部以較差一側成交的損益。每 15 分鐘看一次報價，看不到兩次之間的價格。
+- **停損**：虧損達 credit 的 2 倍，也就是買回價達 credit 的 3 倍。
+- **EV**：以 30 天實際波動率計算、持有到期、扣除來回手續費。用隱含波動率計算會永遠接近 0。
+- **除息日**：Yahoo 沒有未來日期時，用 moomoo 過去配息間隔推估；財報日不明的個股一律不可交易。
+- **Covered call**：口數受持股限制，不受單筆與總風險上限限制，因為它不增加正股風險。
+
+```bash
+npm run paper -- scan
+npm run paper -- tick
+```
+
+### 私人網站 Private site
+
+`npm run private:build` 產生含完整本機資料的版本到 `data/private/site`，`npm run private:serve` 只在 127.0.0.1 提供；排程每輪更新後會重建。
+要從手機看，用 `tailscale serve` 轉到這個 port（不要用 Funnel，那會公開到網際網路），並在 `data/private/web.json` 列出主機與裝置：
+
+```json
+{"port": 8790, "hosts": ["<tailnet 主機名>:<port>"], "clients": ["<裝置的 Tailscale IP>"]}
+```
+
+沒列在 `clients` 的裝置一律回 403。改這個檔後要重啟服務。
+
 ## 驗證
 
 ```bash

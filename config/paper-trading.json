@@ -1,0 +1,33 @@
+{
+  "extraTickers": ["NTSK", "S", "RPD", "SAIL", "TENB", "BUG", "TTD", "U", "BB", "AGLT", "QNT"],
+  "includeWatchlists": ["weekly_csp", "covered_call"],
+  "rules": {
+    "minDte": 30,
+    "maxDte": 45,
+    "minDelta": 0.15,
+    "maxDelta": 0.30,
+    "maxSpreadPct": 10,
+    "riskPerTradePct": 2,
+    "maxTotalRiskPct": 10,
+    "takeProfitPct": 50,
+    "stopLossCredits": 2,
+    "closeDte": 7,
+    "dailyLossPct": 3,
+    "maxPerSector": 2,
+    "maxNewPerDay": 2,
+    "rvDays": 30,
+    "ivRankMinDays": 30,
+    "feePerContractLeg": 0.65,
+    "dividendEstimateMarginDays": 10
+  },
+  "etfs": ["SPY", "QQQ", "SOXL", "BUG"],
+  "sectors": {
+    "SPY": "Broad market ETF", "QQQ": "Broad market ETF", "SOXL": "Technology", "BUG": "Technology",
+    "AVGO": "Technology", "PLTR": "Technology", "CSCO": "Technology", "CRWD": "Technology", "PANW": "Technology",
+    "AMD": "Technology", "ANT": "Technology", "NTSK": "Technology", "S": "Technology", "RPD": "Technology",
+    "SAIL": "Technology", "TENB": "Technology", "U": "Technology", "BB": "Technology", "AGLT": "Technology",
+    "QNT": "Technology", "META": "Communication Services", "GOOGL": "Communication Services",
+    "DIS": "Communication Services", "TTD": "Communication Services", "AMZN": "Consumer Cyclical",
+    "TSLA": "Consumer Cyclical", "SPCX": "Industrials"
+  }
+}

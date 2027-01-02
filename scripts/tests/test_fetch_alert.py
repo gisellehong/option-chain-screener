@@ -152,7 +152,8 @@ class WiringTests(unittest.TestCase):
                     patch.object(due.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as run, \
                     redirect_stdout(io.StringIO()):
                 due.main()
-            command = run.call_args.args[0]
+            # The snapshot runs first; the paper-trading tick follows it.
+            command = run.call_args_list[0].args[0]
             self.assertEqual('--fetch-alerts' in command, expected)
             self.assertNotIn('--send-telegram', command)
 
