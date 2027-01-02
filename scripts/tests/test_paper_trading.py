@@ -29,6 +29,7 @@ class DeskTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.store = desk.Store(Path(self.temp.name) / 'paper')
+        desk.update_settings(self.store, {'accountSize': 250000}, at('2027-01-04T09:00:00'))
         item = {'ticker': 'BB', 'underlying': 50, 'expirations': ['2027-02-05'], 'legs': list(fresh(0.62, 0.17).values()),
                 'isEtf': False, 'sector': 'Technology', 'rv': 0.2, 'atmIv': 0.28,
                 'event': {'earnings': '2027-04-08', 'dividendKnown': True}}
@@ -148,6 +149,13 @@ class DeskTests(unittest.TestCase):
         state = self.store.state()
         desk.roll_day(state, desk.summarize(state, self.store.settings(), RULES), '2027-01-18', RULES, False)
         self.assertEqual([h['date'] for h in state['history']], ['2027-01-04'])
+
+    def test_smaller_account_is_not_a_daily_loss(self):
+        self.step({}, '2027-01-04T10:00:00')
+        desk.update_settings(self.store, {'accountSize': 100000}, at('2027-01-04T10:05:00'))
+        for when in ('2027-01-04T10:15:00', '2027-01-05T09:31:00'):
+            state = self.step({}, when)
+            self.assertFalse(state['day']['halted']); self.assertEqual(state['day']['startEquity'], 100000)
 
     def test_dividend_estimate(self):
         self.assertEqual(desk.dividend_estimate([], '2027-01-04'), {'dividendKnown': True})

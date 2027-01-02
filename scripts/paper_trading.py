@@ -32,7 +32,7 @@ from publish_scope import load_fetcher
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config/paper-trading.json"
-DEFAULT_ACCOUNT = 250_000
+DEFAULT_ACCOUNT = 100_000
 SCAN_TIME = clock_time(9, 45)
 OPEN_STATES = {"MORNING", "AFTERNOON"}
 JOURNAL_FIELDS = ["at", "event", "id", "ticker", "structure", "expiration", "legs", "contracts", "price",
@@ -506,6 +506,13 @@ def update_settings(store: Store, payload: dict[str, Any], at: datetime) -> None
             size = float(payload["accountSize"])
             if not 1_000 <= size <= 100_000_000:
                 raise PaperError("模擬帳戶大小要在 $1,000 到 $100,000,000 之間。")
+            # Move the day's baseline too, or a smaller account would look like a loss and halt trading.
+            state, change = store.state(), size - settings["accountSize"]
+            if change and state.get("day"):
+                for key in ("startEquity", "lastEquity"):
+                    if key in state["day"]:
+                        state["day"][key] += change
+                store.save(state)
             settings["accountSize"] = size
         if "autopilot" in payload:
             if not isinstance(payload["autopilot"], bool):
