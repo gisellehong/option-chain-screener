@@ -106,6 +106,8 @@ npm run report:telegram -- --session pre_market
 
 ## GitHub Pages
 
+**已停用（2027-01-02）：** 網站改走私人網站，`gh-pages` 分支已刪除，push 不再觸發部署，排程也不再把行情推到 GitHub。以下只在要重新公開時使用：手動執行 workflow，並在 GitHub 的 Pages 設定選回 `gh-pages`。
+
 This app can be deployed as a static GitHub Pages site. The online build reads only the filtered files in `src/data/published/`; the local dev server prefers the full local files in `src/data/generated/`. GitHub Pages does not call moomoo OpenD directly.
 
 Deployment flow:
@@ -118,7 +120,7 @@ git commit -m "Update moomoo screener data"
 git push origin main
 ```
 
-After pushing, GitHub Actions runs `.github/workflows/deploy-pages.yml` and publishes `dist/` to Pages.
+Then run `.github/workflows/deploy-pages.yml` by hand in GitHub Actions; it publishes `dist/` to `gh-pages`.
 
 Local scheduled snapshots can also publish fresh generated data automatically. Set this in `.env`:
 
@@ -145,7 +147,7 @@ trade tables on the target branch, using the local archived snapshots. This keep
 scheduled snapshots from reverting manually maintained trades when another feature
 branch happens to be checked out locally.
 
-GitHub Actions then rebuilds and redeploys the GitHub Pages dashboard. Other local code or config edits are not included in those automatic data commits.
+The dashboard changes only after the workflow is run by hand. Other local code or config edits are not included in those automatic data commits.
 
 ## Moomoo OpenD Data Source
 
@@ -229,8 +231,8 @@ TELEGRAM_CHAT_ID=...
 GEX_TELEGRAM_BOT_TOKEN=...
 GEX_TELEGRAM_CHAT_ID=...
 GEX_TICKER=SPX
-DASHBOARD_URL=https://gisellehong.github.io/option-chain-screener/
-AUTO_PUBLISH_GITHUB=true
+DASHBOARD_URL=<private site URL>
+AUTO_PUBLISH_GITHUB=false
 ```
 
 `GEX_TELEGRAM_*` is optional. When it is blank, GEX updates reuse the existing `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, so the same Option Pro channel receives both option snapshots and GEX messages. Add a separate GEX bot/channel later by filling those two variables.
